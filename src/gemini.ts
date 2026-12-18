@@ -70,7 +70,7 @@ export class GeminiChat implements ChatModel {
   }
 }
 
-/** Retries rate-limit and server errors with exponential backoff. */
+// 429 / 5xx only
 export async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
