@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
 import { config, requireApiKey } from "./config.js";
-import { chunkText } from "./chunker.js";
+import { buildChunks } from "./corpus.js";
 import { createGemini, GeminiEmbedder } from "./gemini.js";
 import { loadDocuments } from "./loaders.js";
-import { VectorStore, type Chunk } from "./vectorStore.js";
+import { VectorStore } from "./vectorStore.js";
 
 async function main() {
   const embedder = new GeminiEmbedder(createGemini(requireApiKey()), config.embedModel, config.embedDim);
@@ -17,16 +16,9 @@ async function main() {
   }
   const files = new Set(pages.map((p) => p.source));
 
-  // 1. Split every page into chunks.
-  const pending: Omit<Chunk, "embedding">[] = [];
-  for (const page of pages) {
-    chunkText(page.text, config.chunkSize, config.chunkOverlap).forEach((text, i) => {
-      const hash = createHash("sha256").update(`${page.source}|${page.page ?? ""}|${text}`).digest("hex");
-      pending.push({ id: `${page.source}#p${page.page ?? 1}-c${i + 1}`, source: page.source, page: page.page, text, hash });
-    });
-  }
+  const pending = buildChunks(pages, config.chunkSize, config.chunkOverlap);
 
-  // 2. Reuse embeddings for chunks that did not change since the last run.
+  // reuse vectors for unchanged chunks
   const previous = await VectorStore.load(config.indexPath);
   const sameSetup = previous.embedModel === config.embedModel && previous.dimensions === config.embedDim;
   const cache = new Map(sameSetup ? previous.chunks.map((c) => [c.hash, c.embedding]) : []);
@@ -37,7 +29,6 @@ async function main() {
       `(${pending.length - toEmbed.length} unchanged, ${toEmbed.length} to embed)`,
   );
 
-  // 3. Embed only the new or changed chunks.
   const vectors = toEmbed.length ? await embedder.embedDocuments(toEmbed.map((c) => c.text)) : [];
   toEmbed.forEach((c, i) => cache.set(c.hash, vectors[i]));
 

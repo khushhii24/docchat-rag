@@ -1,58 +1,116 @@
-/**
- * Retrieval evaluation. For each test question, finds the rank of the first
- * retrieved chunk that comes from the expected file AND contains the expected
- * passage (so "right file, wrong section" counts as a miss).
- *
- *   hit@1  = share of questions where the best result is the right passage
- *   hit@k  = share of questions where the right passage is anywhere in the top k
- *   MRR    = mean of 1 / rank of the right passage (0 if it was not retrieved)
- *
- * Only the embedding API is called, so this is cheap to run after every change
- * to chunk size, overlap or the embedding model.
- */
-import { readFile } from "node:fs/promises";
-import { config, requireApiKey } from "./config.js";
-import { createGemini, GeminiEmbedder } from "./gemini.js";
+// npm run eval [-- --retrievers bm25] [--chunks 400:80,900:150] [--gate eval/baseline.json] [--save-baseline]
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { config } from "./config.js";
+import { buildChunks } from "./corpus.js";
+import { CachedEmbedder } from "./embedCache.js";
+import { evaluateRun, findRegressions, renderReport, type EvalCase, type RunResult, type RunSetup } from "./evaluate.js";
+import { createGemini, GeminiEmbedder, type Embedder } from "./gemini.js";
+import { loadDocuments } from "./loaders.js";
+import { createRetriever, parseRetrieverName } from "./retrieval.js";
 import { VectorStore } from "./vectorStore.js";
 
-export interface EvalCase {
-  question: string;
-  expectedSource: string;
-  mustContain: string;
+const { values: args } = parseArgs({
+  options: {
+    questions: { type: "string", default: "eval/questions.json" },
+    retrievers: { type: "string" },
+    chunks: { type: "string" },
+    k: { type: "string" },
+    out: { type: "string", default: "eval/results" },
+    gate: { type: "string" },
+    "save-baseline": { type: "boolean", default: false },
+    baseline: { type: "string", default: "eval/baseline.json" },
+  },
+});
+
+function parseChunkSettings(raw: string | undefined): [number, number][] {
+  if (!raw) return [[config.chunkSize, config.chunkOverlap]];
+  return raw.split(",").map((pair) => {
+    const [size, overlap] = pair.split(":").map(Number);
+    if (!Number.isFinite(size) || !Number.isFinite(overlap)) throw new Error(`Bad --chunks entry "${pair}", expected size:overlap`);
+    return [size, overlap];
+  });
+}
+
+function validateCases(cases: EvalCase[]): void {
+  const ids = new Set<string>();
+  for (const c of cases) {
+    if (!c.id || !c.question) throw new Error(`Every question needs an id and a question: ${JSON.stringify(c)}`);
+    if (ids.has(c.id)) throw new Error(`Duplicate question id "${c.id}"`);
+    if (Boolean(c.expectedSource) !== Boolean(c.mustContain)) {
+      throw new Error(`Question "${c.id}" must have both expectedSource and mustContain, or neither (unanswerable)`);
+    }
+    ids.add(c.id);
+  }
 }
 
 async function main() {
-  const file = process.argv[2] ?? "eval/questions.json";
-  const cases = JSON.parse(await readFile(file, "utf8")) as EvalCase[];
-  const store = await VectorStore.load(config.indexPath);
-  if (store.size === 0) throw new Error(`Index is empty. Run "npm run ingest" first.`);
+  const cases = JSON.parse(await readFile(args.questions!, "utf8")) as EvalCase[];
+  validateCases(cases);
 
-  const embedder = new GeminiEmbedder(createGemini(requireApiKey()), config.embedModel, config.embedDim);
-  const k = config.topK;
-  let top1 = 0;
-  let topK = 0;
-  let reciprocalRanks = 0;
+  const retrievers = (args.retrievers ?? (config.apiKey ? "dense,bm25,hybrid" : "bm25")).split(",").map(parseRetrieverName);
+  const needsEmbeddings = retrievers.some((r) => r !== "bm25");
+  if (needsEmbeddings && !config.apiKey) {
+    throw new Error('Dense and hybrid retrieval need GEMINI_API_KEY in .env. Run "npm run eval -- --retrievers bm25" to evaluate keyword search alone.');
+  }
+  const k = args.k ? Number(args.k) : config.topK;
 
-  for (const c of cases) {
-    const results = store.search(await embedder.embedQuery(c.question), k);
-    const rank =
-      results.findIndex((r) => r.chunk.source === c.expectedSource && r.chunk.text.includes(c.mustContain)) + 1;
-    if (rank === 1) top1++;
-    if (rank > 0) {
-      topK++;
-      reciprocalRanks += 1 / rank;
-    }
-    const score = results[0]?.score.toFixed(3) ?? "-";
-    console.log(`${rank > 0 ? "PASS" : "MISS"}  rank ${rank || "-"}  top score ${score}  ${c.question}`);
+  let embedder: CachedEmbedder | undefined;
+  if (needsEmbeddings) {
+    const gemini: Embedder = new GeminiEmbedder(createGemini(config.apiKey), config.embedModel, config.embedDim);
+    embedder = await CachedEmbedder.open(gemini, "storage/embed-cache.json", `dim${config.embedDim}`);
   }
 
-  const pct = (n: number) => `${((n / cases.length) * 100).toFixed(1)}%`;
-  console.log(
-    `\n${cases.length} questions, ${store.size} chunks | hit@1: ${pct(top1)} | hit@${k}: ${pct(topK)} | MRR: ${(reciprocalRanks / cases.length).toFixed(3)}`,
-  );
+  const pages = await loadDocuments(config.docsDir);
+  if (pages.length === 0) throw new Error(`No documents found in ./${config.docsDir}`);
+
+  const runs: RunResult[] = [];
+  for (const [size, overlap] of parseChunkSettings(args.chunks)) {
+    const pending = buildChunks(pages, size, overlap);
+    const vectors = embedder ? await embedder.embedDocuments(pending.map((c) => c.text)) : [];
+    const store = new VectorStore(
+      pending.map((c, i) => ({ ...c, embedding: vectors[i] ?? [] })),
+      config.embedModel,
+    );
+    for (const name of retrievers) {
+      const setup: RunSetup = { chunkSize: size, chunkOverlap: overlap, retriever: name };
+      const run = await evaluateRun(setup, store.chunks, createRetriever(name, store, embedder!), cases, k, config.minScore);
+      runs.push(run);
+      const m = run.metrics;
+      console.log(
+        `${run.key.padEnd(18)} ${String(run.chunks).padStart(4)} chunks | recall@${k} ${m.recallK.mean.toFixed(3)} ` +
+          `| MRR ${m.mrr.mean.toFixed(3)} | nDCG@${k} ${m.ndcgK.mean.toFixed(3)}`,
+      );
+    }
+  }
+  await embedder?.save();
+  if (embedder) console.log(`Embedding cache: ${embedder.hits} reused, ${embedder.misses} new`);
+
+  const report = renderReport(runs, { questionsFile: args.questions!, embedModel: needsEmbeddings ? config.embedModel : "none (BM25 only)", minScore: config.minScore });
+  await mkdir(args.out!, { recursive: true });
+  await writeFile(path.join(args.out!, "latest.md"), report);
+  await writeFile(path.join(args.out!, "latest.json"), JSON.stringify(runs, null, 2));
+  console.log(`\nReport written to ${path.join(args.out!, "latest.md")}`);
+
+  if (args["save-baseline"]) {
+    await writeFile(args.baseline!, JSON.stringify(runs, null, 2));
+    console.log(`Baseline saved to ${args.baseline}`);
+  }
+
+  if (args.gate) {
+    const baseline = JSON.parse(await readFile(args.gate, "utf8")) as RunResult[];
+    const failures = findRegressions(baseline, runs);
+    if (failures.length) {
+      console.error(`\nQuality gate FAILED, statistically significant drops against ${args.gate}:`);
+      for (const f of failures) console.error(`  - ${f}`);
+      process.exit(1);
+    }
+    console.log(`Quality gate passed against ${args.gate}.`);
+  }
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error(err instanceof Error ? err.message : err);
   process.exit(1);
 });
