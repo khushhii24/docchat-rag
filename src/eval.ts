@@ -1,4 +1,4 @@
-// npm run eval [-- --retrievers bm25] [--chunks 400:80,900:150] [--gate eval/baseline.json] [--save-baseline]
+// npm run eval [-- --docs corpus/papers --questions eval/papers-questions.json] [--retrievers bm25] [--chunks 400:80,900:150] [--gate eval/baseline.json] [--save-baseline]
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -14,6 +14,7 @@ import { VectorStore } from "./vectorStore.js";
 const { values: args } = parseArgs({
   options: {
     questions: { type: "string", default: "eval/questions.json" },
+    docs: { type: "string" },
     retrievers: { type: "string" },
     chunks: { type: "string" },
     k: { type: "string" },
@@ -62,8 +63,9 @@ async function main() {
     embedder = await CachedEmbedder.open(gemini, "storage/embed-cache.json", `dim${config.embedDim}`);
   }
 
-  const pages = await loadDocuments(config.docsDir);
-  if (pages.length === 0) throw new Error(`No documents found in ./${config.docsDir}`);
+  const docsDir = args.docs ?? config.docsDir;
+  const pages = await loadDocuments(docsDir);
+  if (pages.length === 0) throw new Error(`No documents found in ./${docsDir}`);
 
   const runs: RunResult[] = [];
   for (const [size, overlap] of parseChunkSettings(args.chunks)) {

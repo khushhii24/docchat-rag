@@ -15,6 +15,7 @@ import type { Chunk } from "./vectorStore.js";
 export interface EvalCase {
   id: string;
   question: string;
+  type?: string; // optional label (e.g. keyword / paraphrase), used to split recall in the report
   // leave both out for an unanswerable question
   expectedSource?: string;
   mustContain?: string;
@@ -32,6 +33,7 @@ export const setupKey = (s: RunSetup) => `${s.retriever}@${s.chunkSize}/${s.chun
 
 export interface QuestionResult {
   id: string;
+  type?: string;
   answerable: boolean;
   retrieved: string[];
   firstRelevantRank: number | null;
@@ -77,6 +79,7 @@ export async function evaluateRun(
     const answerable = isAnswerable(c);
     const result: QuestionResult = {
       id: c.id,
+      type: c.type,
       answerable,
       retrieved: hits.map((h) => h.chunk.id),
       firstRelevantRank: null,
@@ -207,6 +210,21 @@ export function renderReport(runs: RunResult[], meta: { questionsFile: string; e
       lines.push(`| ${r.key} | ${cell("recallK")} | ${cell("mrr")} | ${cell("ndcgK")} |`);
     }
     lines.push("");
+  }
+
+  const types = [...new Set(runs[0]?.questions.filter((q) => q.answerable && q.type).map((q) => q.type!) ?? [])].sort();
+  if (types.length > 1) {
+    lines.push(
+      `## Recall@${k} by question type`,
+      "",
+      `| Setup | ${types.map((t) => `${t} (n=${runs[0].questions.filter((q) => q.answerable && q.type === t).length})`).join(" | ")} |`,
+      `|---|${types.map(() => "---").join("|")}|`,
+      ...runs.map((r) => {
+        const cells = types.map((t) => fmtEst(bootstrapCI(r.questions.filter((q) => q.scores && q.type === t).map((q) => q.scores!.recallK))));
+        return `| ${r.key} | ${cells.join(" | ")} |`;
+      }),
+      "",
+    );
   }
 
   const misses = runs.flatMap((r) =>

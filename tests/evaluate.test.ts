@@ -75,6 +75,17 @@ describe("findRegressions", () => {
 });
 
 describe("renderReport", () => {
+  it("splits recall by question type when types are given", async () => {
+    const typed: EvalCase[] = [
+      { id: "k", type: "keyword", question: "leave?", expectedSource: "a.md", mustContain: "24 days" },
+      { id: "p", type: "paraphrase", question: "price?", expectedSource: "b.md", mustContain: "INR 299" },
+    ];
+    const run = await evaluateRun(setup, chunks, scripted({ "leave?": ["a#1"] }), typed, 2, 0.5);
+    const md = renderReport([run], { questionsFile: "q.json", embedModel: "fake", minScore: 0.5 });
+    expect(md).toContain("| Setup | keyword (n=1) | paraphrase (n=1) |");
+    expect(md).toContain("| dense@900/150 | 1.000 [1.000, 1.000] | 0.000 [0.000, 0.000] |");
+  });
+
   it("includes the leaderboard and refusal table", async () => {
     const run = await evaluateRun(setup, chunks, scripted({ "leave?": ["a#1"] }), cases, 2, 0.5);
     const md = renderReport([run], { questionsFile: "q.json", embedModel: "fake", minScore: 0.5 });
