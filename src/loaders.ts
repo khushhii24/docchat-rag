@@ -22,11 +22,18 @@ async function listFiles(dir: string): Promise<string[]> {
   return files.sort();
 }
 
+// PDFs (two-column papers especially) break words across lines: "ef-\nficient".
+// Rejoin when a lowercase letter follows the break. This also merges a few real
+// hyphenated words ("dual-\nencoder" -> "dualencoder"), which is the lesser evil for search.
+export function cleanPdfText(text: string): string {
+  return text.replace(/(\p{L})-\n(\p{Ll})/gu, "$1$2");
+}
+
 export async function loadPdf(file: string, source: string): Promise<SourcePage[]> {
   const pdf = await getDocumentProxy(new Uint8Array(await readFile(file)));
   const { text } = await extractText(pdf, { mergePages: false });
   return text
-    .map((pageText, i) => ({ source, page: i + 1, text: pageText }))
+    .map((pageText, i) => ({ source, page: i + 1, text: cleanPdfText(pageText) }))
     .filter((p) => p.text.trim().length > 0);
 }
 
