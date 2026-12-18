@@ -47,7 +47,30 @@ It reports hit@1, recall@k, MRR and nDCG@k, each with a 95% bootstrap confidence
 
 `--save-baseline` stores the current results and `--gate eval/baseline.json` exits with an error if recall or nDCG dropped. The 95% interval of the drop has to sit entirely below zero, so a single question flipping won't fail the build.
 
-Honest caveat: the two sample docs are tiny (under 800 words), so every setup scores close to 100% and the comparison doesn't tell you much yet. I'm moving to a set of ML papers next, where the retrievers should actually differ.
+### Results on ML papers
+
+The two sample docs in `docs/` are too small to tell retrievers apart, so the real test set is 11 arXiv papers (Transformer, BERT, Sentence-BERT, DPR, ColBERT, RAG, LoRA, HyDE, Lost in the Middle, RAGAS, Self-RAG): 177 pages, about 100k words. `eval/papers-questions.json` has 100 questions: 88 answerable (44 asking for an exact fact, 44 reworded so they avoid the paper's wording) and 12 that none of the papers answer. The PDFs aren't in the repo; `npm run fetch-corpus` downloads them from arXiv.
+
+```bash
+npm run fetch-corpus
+npm run eval -- --docs corpus/papers --questions eval/papers-questions.json --retrievers bm25 --chunks 400:80,900:150,1500:200
+```
+
+BM25 so far (recall@4, 95% CI):
+
+| Chunk size | All 88 | Exact-fact questions | Reworded questions |
+|---|---|---|---|
+| 400 chars | 0.32 [0.22, 0.42] | 0.55 | 0.09 |
+| 900 chars | 0.52 [0.42, 0.63] | 0.71 | 0.34 |
+| 1500 chars | 0.60 [0.50, 0.71] | 0.80 | 0.41 |
+
+What this shows:
+
+- Bigger chunks help BM25 (+0.28 recall from 400 to 1500, interval well above zero). Part of that is simply that four big chunks hold more text than four small ones, so a fairer test would fix the total amount of text.
+- Keyword search misses most reworded questions. That gap is what dense embeddings are meant to close.
+- BM25 refused 0 of the 12 unanswerable questions, because some word always matches. Only the dense score is on a fixed scale, so that's what the refusal check uses.
+
+Dense and hybrid numbers are next. The free Gemini tier allows 1000 embedding texts a day, so the cache saves as it goes and the run is spread over a few days.
 
 ## Settings
 
@@ -77,7 +100,7 @@ For a few thousand chunks, looping over an array is fast enough and needs no set
 
 ## Next
 
-- A bigger, harder corpus (ML papers) and ~100 questions
+- Dense and hybrid results on the papers
 - Reranking the top results
 - Scoring the answers too, not just retrieval (citation accuracy, refusals)
 
