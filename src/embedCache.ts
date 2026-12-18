@@ -3,6 +3,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Embedder } from "./gemini.js";
 
+const SAVE_EVERY = 200;
+
 // disk cache so re-running eval with other chunk sizes doesn't re-embed everything
 export class CachedEmbedder implements Embedder {
   private cache = new Map<string, number[]>();
@@ -42,13 +44,18 @@ export class CachedEmbedder implements Embedder {
     const missingTexts = missing.map((k) => texts[keys.indexOf(k)]);
     this.hits += texts.length - missing.length;
     this.misses += missing.length;
-    if (missingTexts.length) {
+    // Embed in groups and save after each one, so hitting a daily quota
+    // halfway through keeps everything embedded so far.
+    for (let i = 0; i < missing.length; i += SAVE_EVERY) {
+      const keyGroup = missing.slice(i, i + SAVE_EVERY);
+      const textGroup = missingTexts.slice(i, i + SAVE_EVERY);
       const vectors =
         task === "doc"
-          ? await this.inner.embedDocuments(missingTexts)
-          : await Promise.all(missingTexts.map((t) => this.inner.embedQuery(t)));
-      missing.forEach((k, i) => this.cache.set(k, vectors[i]));
+          ? await this.inner.embedDocuments(textGroup)
+          : await Promise.all(textGroup.map((t) => this.inner.embedQuery(t)));
+      keyGroup.forEach((k, j) => this.cache.set(k, vectors[j]));
       this.dirty = true;
+      if (missing.length > SAVE_EVERY) await this.save();
     }
     return keys.map((k) => this.cache.get(k)!);
   }

@@ -70,8 +70,8 @@ export class GeminiChat implements ChatModel {
   }
 }
 
-// 429 / 5xx only
-export async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
+// 429 / 5xx only. Free-tier quotas reset per minute, so rate limits get a longer wait.
+export async function withRetry<T>(fn: () => Promise<T>, attempts = 6): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await fn();
@@ -79,7 +79,7 @@ export async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<
       const status = (err as { status?: number }).status;
       const retryable = status === 429 || (status !== undefined && status >= 500);
       if (!retryable || attempt >= attempts) throw err;
-      const delay = 1000 * 2 ** (attempt - 1);
+      const delay = status === 429 ? Math.min(60_000, 5000 * 2 ** (attempt - 1)) : 1000 * 2 ** (attempt - 1);
       console.warn(`Gemini API error ${status}, retrying in ${delay} ms...`);
       await new Promise((r) => setTimeout(r, delay));
     }

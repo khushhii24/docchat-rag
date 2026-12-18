@@ -71,6 +71,7 @@ async function main() {
   for (const [size, overlap] of parseChunkSettings(args.chunks)) {
     const pending = buildChunks(pages, size, overlap);
     const vectors = embedder ? await embedder.embedDocuments(pending.map((c) => c.text)) : [];
+    await embedder?.save(); // keep progress if a later step hits the quota
     const store = new VectorStore(
       pending.map((c, i) => ({ ...c, embedding: vectors[i] ?? [] })),
       config.embedModel,
