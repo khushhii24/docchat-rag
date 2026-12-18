@@ -1,0 +1,13 @@
+[
+  { "id": "1706.03762", "file": "transformer.pdf", "title": "Attention Is All You Need" },
+  { "id": "1810.04805", "file": "bert.pdf", "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding" },
+  { "id": "1908.10084", "file": "sentence-bert.pdf", "title": "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks" },
+  { "id": "2004.04906", "file": "dpr.pdf", "title": "Dense Passage Retrieval for Open-Domain Question Answering" },
+  { "id": "2004.12832", "file": "colbert.pdf", "title": "ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT" },
+  { "id": "2005.11401", "file": "rag.pdf", "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks" },
+  { "id": "2106.09685", "file": "lora.pdf", "title": "LoRA: Low-Rank Adaptation of Large Language Models" },
+  { "id": "2212.10496", "file": "hyde.pdf", "title": "Precise Zero-Shot Dense Retrieval without Relevance Labels (HyDE)" },
+  { "id": "2307.03172", "file": "lost-in-the-middle.pdf", "title": "Lost in the Middle: How Language Models Use Long Contexts" },
+  { "id": "2309.15217", "file": "ragas.pdf", "title": "RAGAS: Automated Evaluation of Retrieval Augmented Generation" },
+  { "id": "2310.11511", "file": "self-rag.pdf", "title": "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection" }
+]

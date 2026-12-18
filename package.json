@@ -10,7 +10,8 @@
     "start": "tsx src/server.ts",
     "eval": "tsx src/eval.ts",
     "typecheck": "tsc --noEmit",
-    "models": "tsx src/models.ts"
+    "models": "tsx src/models.ts",
+    "fetch-corpus": "tsx scripts/fetch-corpus.ts"
   },
   "keywords": [],
   "author": "",
