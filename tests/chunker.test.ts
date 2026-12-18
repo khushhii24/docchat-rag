@@ -55,7 +55,7 @@ describe("chunkText", () => {
 
   it("keeps every eval passage whole inside at least one chunk", () => {
     const cases = JSON.parse(readFileSync("eval/questions.json", "utf8")) as { expectedSource: string; mustContain: string }[];
-    for (const c of cases) {
+    for (const c of cases.filter((q: { expectedSource?: string }) => q.expectedSource)) {
       const chunks = chunkText(readFileSync(`docs/${c.expectedSource}`, "utf8"), 900, 150);
       expect(chunks.some((ch) => ch.includes(c.mustContain)), c.mustContain).toBe(true);
     }
