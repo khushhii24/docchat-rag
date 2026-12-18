@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { config, requireApiKey } from "./config.js";
 import { createGemini, GeminiChat, GeminiEmbedder } from "./gemini.js";
 import { RagPipeline, type Turn } from "./rag.js";
+import { createRetriever } from "./retrieval.js";
 import { VectorStore } from "./vectorStore.js";
 
 const MAX_QUESTION_CHARS = 2000;
@@ -39,9 +40,9 @@ async function main() {
   }
 
   const ai = createGemini(requireApiKey());
+  const embedder = new GeminiEmbedder(ai, config.embedModel, config.embedDim);
   const rag = new RagPipeline(
-    store,
-    new GeminiEmbedder(ai, config.embedModel, config.embedDim),
+    createRetriever(config.retriever, store, embedder),
     new GeminiChat(ai, config.chatModel),
     { topK: config.topK, minScore: config.minScore },
   );
@@ -52,10 +53,10 @@ async function main() {
 
   app.get("/api/health", (_req, res) => {
     const files = new Set(store.chunks.map((c) => c.source));
-    res.json({ ok: true, files: files.size, chunks: store.size, chatModel: config.chatModel, embedModel: config.embedModel });
+    res.json({ ok: true, files: files.size, chunks: store.size, retriever: config.retriever, chatModel: config.chatModel, embedModel: config.embedModel });
   });
 
-  // Streams the answer as server-sent events: one "sources" event, then "token" events, then "done".
+  // SSE: sources, then tokens, then done
   app.post("/api/chat", async (req: Request, res: Response) => {
     const parsed = parseBody(req.body);
     if (typeof parsed === "string") {

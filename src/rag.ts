@@ -1,5 +1,6 @@
-import type { ChatModel, Embedder } from "./gemini.js";
-import type { SearchHit, VectorStore } from "./vectorStore.js";
+import type { ChatModel } from "./gemini.js";
+import { passesRelevanceGate, type Retriever } from "./retrieval.js";
+import type { SearchHit } from "./vectorStore.js";
 
 export interface Turn {
   role: "user" | "assistant";
@@ -7,7 +8,7 @@ export interface Turn {
 }
 
 export interface SourceRef {
-  id: number; // the [n] number used in the answer
+  id: number;
   source: string;
   page?: number;
   score: number;
@@ -58,22 +59,17 @@ export interface RagOptions {
 
 export class RagPipeline {
   constructor(
-    private store: VectorStore,
-    private embedder: Embedder,
+    private retriever: Retriever,
     private llm: ChatModel,
     private options: RagOptions,
   ) {}
 
-  /**
-   * Finds the chunks most similar to the question. The previous user question is
-   * added to the search text so short follow-ups ("what about interns?") still
-   * find the right documents.
-   */
+  // prepend the last user turn so follow-ups like "what about interns?" still retrieve
   async retrieve(question: string, history: Turn[] = []): Promise<SearchHit[]> {
     const lastUser = [...history].reverse().find((t) => t.role === "user");
     const searchText = lastUser ? `${lastUser.content}\n${question}` : question;
-    const vector = await this.embedder.embedQuery(searchText);
-    return this.store.search(vector, this.options.topK, this.options.minScore);
+    const hits = await this.retriever.retrieve(searchText, this.options.topK);
+    return passesRelevanceGate(hits, this.options.minScore) ? hits : [];
   }
 
   async *answer(question: string, history: Turn[] = []): AsyncGenerator<RagEvent> {
@@ -92,7 +88,7 @@ export class RagPipeline {
     };
 
     if (hits.length === 0) {
-      // Nothing relevant: answer without calling the LLM, so it cannot make something up.
+      // don't even call the model
       yield { type: "token", text: NO_ANSWER };
       yield { type: "done" };
       return;

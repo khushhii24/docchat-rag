@@ -6,13 +6,14 @@ export interface Chunk {
   source: string;
   page?: number;
   text: string;
-  hash: string; // sha256 of source + page + text, used to skip re-embedding unchanged chunks
+  hash: string; // sha256(source|page|text)
   embedding: number[];
 }
 
 export interface SearchHit {
   chunk: Chunk;
-  score: number; // cosine similarity, -1..1
+  score: number; // cosine, bm25 or rrf depending on the retriever
+  scores?: { dense?: number; bm25?: number };
 }
 
 interface IndexFile {
@@ -28,7 +29,7 @@ export function normalize(v: number[]): number[] {
   return norm === 0 ? v.slice() : v.map((x) => x / norm);
 }
 
-/** Dot product. Equals cosine similarity when both vectors are normalized. */
+// == cosine similarity for unit vectors
 export function dot(a: number[], b: number[]): number {
   if (a.length !== b.length) throw new Error(`Dimension mismatch: ${a.length} vs ${b.length}`);
   let sum = 0;
@@ -36,11 +37,7 @@ export function dot(a: number[], b: number[]): number {
   return sum;
 }
 
-/**
- * A small in-memory vector store persisted to a JSON file.
- * Brute-force search is fast enough for a few thousand chunks; swap in a
- * vector database (pgvector, Chroma, Qdrant) when the corpus grows.
- */
+// Brute force over a JSON file. Fine for a few thousand chunks.
 export class VectorStore {
   constructor(
     public chunks: Chunk[] = [],

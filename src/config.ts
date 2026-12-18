@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { parseRetrieverName } from "./retrieval.js";
 
 function num(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -17,6 +18,7 @@ export const config = {
   indexPath: process.env.INDEX_PATH ?? "storage/index.json",
   chunkSize: num("CHUNK_SIZE", 900),
   chunkOverlap: num("CHUNK_OVERLAP", 150),
+  retriever: parseRetrieverName(process.env.RETRIEVER ?? "dense"),
   topK: num("TOP_K", 4),
   minScore: num("MIN_SCORE", 0.45),
   port: num("PORT", 3000),

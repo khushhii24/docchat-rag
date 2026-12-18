@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatModel, Embedder } from "../src/gemini.js";
+import { DenseRetriever } from "../src/retrieval.js";
 import { buildPrompt, NO_ANSWER, RagPipeline, type RagEvent } from "../src/rag.js";
 import { normalize, VectorStore, type Chunk } from "../src/vectorStore.js";
 
@@ -41,14 +42,14 @@ async function collect(gen: AsyncGenerator<RagEvent>) {
 
 describe("RagPipeline", () => {
   it("retrieves the most relevant chunk first", async () => {
-    const rag = new RagPipeline(store, embedder, new FakeLLM(), { topK: 2, minScore: 0.1 });
+    const rag = new RagPipeline(new DenseRetriever(store, embedder), new FakeLLM(), { topK: 2, minScore: 0.1 });
     const hits = await rag.retrieve("How many leave days do I get?");
     expect(hits[0].chunk.id).toBe("handbook");
   });
 
   it("emits sources first, then streamed tokens, then done", async () => {
     const llm = new FakeLLM();
-    const rag = new RagPipeline(store, embedder, llm, { topK: 2, minScore: 0.1 });
+    const rag = new RagPipeline(new DenseRetriever(store, embedder), llm, { topK: 2, minScore: 0.1 });
     const events = await collect(rag.answer("How many leave days?"));
 
     expect(events[0].type).toBe("sources");
@@ -60,7 +61,7 @@ describe("RagPipeline", () => {
 
   it("does not call the LLM when nothing relevant is found", async () => {
     const llm = new FakeLLM();
-    const rag = new RagPipeline(store, embedder, llm, { topK: 2, minScore: 0.5 });
+    const rag = new RagPipeline(new DenseRetriever(store, embedder), llm, { topK: 2, minScore: 0.5 });
     const events = await collect(rag.answer("What is the capital of France?"));
 
     expect(llm.calls).toHaveLength(0);
@@ -69,7 +70,7 @@ describe("RagPipeline", () => {
   });
 
   it("uses the previous question to resolve follow-ups", async () => {
-    const rag = new RagPipeline(store, embedder, new FakeLLM(), { topK: 1, minScore: 0.1 });
+    const rag = new RagPipeline(new DenseRetriever(store, embedder), new FakeLLM(), { topK: 1, minScore: 0.1 });
     const hits = await rag.retrieve("and for refunds?", [{ role: "user", content: "Tell me about the pricing plan" }]);
     expect(hits[0].chunk.id).toBe("pricing");
   });
