@@ -1,0 +1,82 @@
+[
+  {
+    "question": "How many paid leave days do full-time employees get each year?",
+    "expectedSource": "employee-handbook.md",
+    "mustContain": "24 days of paid leave"
+  },
+  {
+    "question": "How much unused leave can I carry over?",
+    "expectedSource": "employee-handbook.md",
+    "mustContain": "Up to 10 unused days"
+  },
+  {
+    "question": "Do interns get sick leave?",
+    "expectedSource": "employee-handbook.md",
+    "mustContain": "up to 10 days of paid sick leave"
+  },
+  {
+    "question": "Can I work from Dubai for two weeks?",
+    "expectedSource": "employee-handbook.md",
+    "mustContain": "another country is allowed for up to 30 days"
+  },
+  {
+    "question": "What is the yearly budget for courses and certifications?",
+    "expectedSource": "employee-handbook.md",
+    "mustContain": "INR 40,000 per year"
+  },
+  {
+    "question": "When do performance reviews take place?",
+    "expectedSource": "employee-handbook.md",
+    "mustContain": "April and October"
+  },
+  {
+    "question": "What is the notice period after probation?",
+    "expectedSource": "employee-handbook.md",
+    "mustContain": "60 days after confirmation"
+  },
+  {
+    "question": "How much is the internet allowance?",
+    "expectedSource": "employee-handbook.md",
+    "mustContain": "INR 1,500 per month"
+  },
+  {
+    "question": "How much does the Pro plan cost per user?",
+    "expectedSource": "product-faq.md",
+    "mustContain": "INR 299 per user"
+  },
+  {
+    "question": "Is there a free trial and do I need a credit card?",
+    "expectedSource": "product-faq.md",
+    "mustContain": "No credit card is needed"
+  },
+  {
+    "question": "Can I get my money back on a yearly subscription?",
+    "expectedSource": "product-faq.md",
+    "mustContain": "refunded in full within 30 days"
+  },
+  {
+    "question": "Where is data stored for customers in India?",
+    "expectedSource": "product-faq.md",
+    "mustContain": "Mumbai region"
+  },
+  {
+    "question": "What happens if two people edit the same note without internet?",
+    "expectedSource": "product-faq.md",
+    "mustContain": "both versions are kept"
+  },
+  {
+    "question": "Which plan includes single sign-on?",
+    "expectedSource": "product-faq.md",
+    "mustContain": "single sign-on (SSO)"
+  },
+  {
+    "question": "What is the API rate limit?",
+    "expectedSource": "product-faq.md",
+    "mustContain": "600 requests per minute"
+  },
+  {
+    "question": "Is Brightline Notes free for students?",
+    "expectedSource": "product-faq.md",
+    "mustContain": "Students and teachers get Pro free"
+  }
+]

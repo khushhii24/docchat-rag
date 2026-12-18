@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocChat: chat with your documents</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --text:#1c1f24; --muted:#667085; --line:#e4e7ec; --accent:#2563eb; --user:#2563eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); display:flex; flex-direction:column; height:100vh; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; align-items:baseline; gap:12px; }
+  header h1 { font-size:17px; margin:0; }
+  header span { color:var(--muted); font-size:13px; }
+  main { flex:1; overflow-y:auto; padding:24px 16px; }
+  .thread { max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  .msg { padding:12px 15px; border-radius:12px; max-width:85%; white-space:pre-wrap; word-wrap:break-word; }
+  .user { align-self:flex-end; background:var(--user); color:#fff; }
+  .bot { align-self:flex-start; background:var(--panel); border:1px solid var(--line); }
+  .bot.error { border-color:#f04438; color:#b42318; }
+  .sources { margin-top:10px; display:flex; flex-wrap:wrap; gap:6px; white-space:normal; }
+  .src { font-size:12px; border:1px solid var(--line); border-radius:999px; padding:2px 9px; color:var(--muted); cursor:default; background:var(--bg); }
+  .empty { color:var(--muted); text-align:center; margin-top:12vh; }
+  .empty button { margin:4px; border:1px solid var(--line); background:var(--panel); border-radius:8px; padding:7px 11px; cursor:pointer; font:inherit; font-size:13px; }
+  form { border-top:1px solid var(--line); background:var(--panel); padding:14px 16px; }
+  .bar { max-width:760px; margin:0 auto; display:flex; gap:8px; }
+  textarea { flex:1; resize:none; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font:inherit; min-height:44px; max-height:160px; }
+  textarea:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+  button.send { border:0; background:var(--accent); color:#fff; border-radius:10px; padding:0 18px; font:inherit; cursor:pointer; }
+  button.send:disabled { opacity:.5; cursor:not-allowed; }
+</style>
+</head>
+<body>
+<header><h1>DocChat</h1><span id="status">Loading...</span></header>
+<main id="scroll">
+  <div class="thread" id="thread">
+    <div class="empty" id="empty">
+      <p>Ask a question about your documents. Every answer cites its sources.</p>
+      <div>
+        <button type="button">How many days of paid leave do employees get?</button>
+        <button type="button">What does the Pro plan include?</button>
+        <button type="button">Can I work from another country?</button>
+      </div>
+    </div>
+  </div>
+</main>
+<form id="form">
+  <div class="bar">
+    <textarea id="input" rows="1" placeholder="Ask about your documents..." maxlength="2000" required></textarea>
+    <button class="send" id="send">Send</button>
+  </div>
+</form>
+<script>
+  const thread = document.getElementById("thread");
+  const scroll = document.getElementById("scroll");
+  const form = document.getElementById("form");
+  const input = document.getElementById("input");
+  const send = document.getElementById("send");
+  const history = [];
+
+  fetch("/api/health").then(r => r.json()).then(h => {
+    document.getElementById("status").textContent = `${h.files} documents, ${h.chunks} chunks indexed · ${h.chatModel}`;
+  }).catch(() => { document.getElementById("status").textContent = "Server not reachable"; });
+
+  document.querySelectorAll(".empty button").forEach(b => b.addEventListener("click", () => ask(b.textContent)));
+
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+  });
+  form.addEventListener("submit", e => { e.preventDefault(); ask(input.value); });
+
+  function bubble(cls, text) {
+    document.getElementById("empty")?.remove();
+    const el = document.createElement("div");
+    el.className = "msg " + cls;
+    el.textContent = text;
+    thread.appendChild(el);
+    scroll.scrollTop = scroll.scrollHeight;
+    return el;
+  }
+
+  async function ask(raw) {
+    const question = raw.trim();
+    if (!question || send.disabled) return;
+    input.value = "";
+    send.disabled = true;
+    bubble("user", question);
+    const bot = bubble("bot", "Searching documents...");
+    const textNode = document.createTextNode("");
+    let answer = "", sources = [];
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, history }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      bot.textContent = "";
+      bot.appendChild(textNode);
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop();
+        for (const ev of events) {
+          if (!ev.startsWith("data: ")) continue;
+          const data = JSON.parse(ev.slice(6));
+          if (data.type === "sources") sources = data.sources;
+          if (data.type === "token") { answer += data.text; textNode.data = answer; scroll.scrollTop = scroll.scrollHeight; }
+          if (data.type === "error") throw new Error(data.message);
+        }
+      }
+
+      const cited = sources.filter(s => answer.includes(`[${s.id}]`));
+      if (cited.length) {
+        const box = document.createElement("div");
+        box.className = "sources";
+        for (const s of cited) {
+          const chip = document.createElement("span");
+          chip.className = "src";
+          chip.textContent = `[${s.id}] ${s.source}${s.page ? ", p. " + s.page : ""}`;
+          chip.title = s.preview + "...";
+          box.appendChild(chip);
+        }
+        bot.appendChild(box);
+      }
+      history.push({ role: "user", content: question }, { role: "assistant", content: answer });
+    } catch (err) {
+      bot.classList.add("error");
+      bot.textContent = "Error: " + err.message;
+    } finally {
+      send.disabled = false;
+      input.focus();
+      scroll.scrollTop = scroll.scrollHeight;
+    }
+  }
+</script>
+</body>
+</html>

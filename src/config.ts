@@ -1,0 +1,33 @@
+import "dotenv/config";
+
+function num(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error(`${name} must be a number, got "${raw}"`);
+  return n;
+}
+
+export const config = {
+  apiKey: process.env.GEMINI_API_KEY ?? "",
+  chatModel: process.env.CHAT_MODEL ?? "gemini-flash-latest",
+  embedModel: process.env.EMBED_MODEL ?? "gemini-embedding-001",
+  embedDim: num("EMBED_DIM", 768),
+  docsDir: process.env.DOCS_DIR ?? "docs",
+  indexPath: process.env.INDEX_PATH ?? "storage/index.json",
+  chunkSize: num("CHUNK_SIZE", 900),
+  chunkOverlap: num("CHUNK_OVERLAP", 150),
+  topK: num("TOP_K", 4),
+  minScore: num("MIN_SCORE", 0.45),
+  port: num("PORT", 3000),
+};
+
+export function requireApiKey(): string {
+  if (!config.apiKey) {
+    console.error(
+      "Missing GEMINI_API_KEY. Copy .env.example to .env and paste your key from https://aistudio.google.com/apikey",
+    );
+    process.exit(1);
+  }
+  return config.apiKey;
+}
