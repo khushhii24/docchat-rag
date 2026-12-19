@@ -70,7 +70,28 @@ What this shows:
 - Keyword search misses most reworded questions. That gap is what dense embeddings are meant to close.
 - BM25 refused 0 of the 12 unanswerable questions, because some word always matches. Only the dense score is on a fixed scale, so that's what the refusal check uses.
 
-Dense and hybrid numbers are next. The free Gemini tier allows 1000 embedding texts a day, so the cache saves as it goes and the run is spread over a few days.
+Dense vs BM25 vs hybrid at 1500-character chunks (recall@4, 95% CI):
+
+| Retriever | All 88 | Exact-fact | Reworded | MRR |
+|---|---|---|---|---|
+| Dense (Gemini embeddings) | **0.72** [0.61, 0.81] | 0.73 | **0.70** | 0.49 |
+| BM25 | 0.60 [0.50, 0.71] | **0.80** | 0.41 | 0.38 |
+| Hybrid (RRF, k=60) | 0.67 [0.57, 0.76] | 0.77 | 0.57 | 0.46 |
+
+- Embeddings fix the reworded-question gap: 0.70 vs 0.41 for BM25.
+- Hybrid did **not** beat dense here. Equal-weight rank fusion pulls in BM25's misses on reworded questions, and the difference from dense (-0.045) is inside the noise. BM25 still wins on exact facts (numbers, hyperparameters), so a weighted fusion or a reranker is the next thing to try rather than plain RRF.
+- The refusal threshold of 0.45 was set on the two toy docs and is far too low for papers on one topic: dense refused 0 of the 12 unanswerable questions. Sweeping it on cached embeddings:
+
+| MIN_SCORE | Unanswerable refused | Answerable wrongly refused |
+|---|---|---|
+| 0.60 | 0% | 0% |
+| 0.65 | 17% | 0% |
+| 0.70 | 58% | 1% |
+| 0.75 | 92% | 26% |
+
+  0.70 looks like the best trade-off, but it was picked on the same 100 questions, so it is optimistic. A held-out set of questions would give an honest number.
+
+The free Gemini tier allows 1000 embedding texts a day, so the embedding cache saves as it goes; 400 and 900-character runs for dense and hybrid will follow.
 
 ## Settings
 
@@ -100,7 +121,8 @@ For a few thousand chunks, looping over an array is fast enough and needs no set
 
 ## Next
 
-- Dense and hybrid results on the papers
+- Weighted fusion or a reranker, since plain RRF lost to dense alone
+- A held-out question set to set MIN_SCORE honestly
 - Reranking the top results
 - Scoring the answers too, not just retrieval (citation accuracy, refusals)
 
