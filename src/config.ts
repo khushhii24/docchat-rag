@@ -21,6 +21,7 @@ export const config = {
   retriever: parseRetrieverName(process.env.RETRIEVER ?? "dense"),
   topK: num("TOP_K", 4),
   minScore: num("MIN_SCORE", 0.45),
+  hybridDenseWeight: num("HYBRID_DENSE_WEIGHT", 0.5),
   port: num("PORT", 3000),
 };
 

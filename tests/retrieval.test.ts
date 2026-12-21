@@ -52,6 +52,28 @@ describe("retrievers", () => {
   });
 });
 
+describe("weighted hybrid", () => {
+  it("gives the same ranking as plain RRF at weight 0.5", async () => {
+    const plain = await new HybridRetriever(store, embedder).retrieve("holiday BX-4471", 3);
+    const half = await new HybridRetriever(store, embedder, { denseWeight: 0.5 }).retrieve("holiday BX-4471", 3);
+    expect(half.map((h) => h.chunk.id)).toEqual(plain.map((h) => h.chunk.id));
+    expect(half[0].score).toBeCloseTo(plain[0].score);
+  });
+
+  it("follows the dense list at weight 1 and the keyword list at weight 0", async () => {
+    // "holiday" only matches the leave chunk by meaning; "BX-4471" only matches the sku chunk by keyword
+    const q = "holiday BX-4471";
+    const denseOnly = await new HybridRetriever(store, embedder, { denseWeight: 1 }).retrieve(q, 1);
+    const keywordOnly = await new HybridRetriever(store, embedder, { denseWeight: 0 }).retrieve(q, 1);
+    expect(denseOnly[0].chunk.id).toBe("leave");
+    expect(keywordOnly[0].chunk.id).toBe("sku");
+  });
+
+  it("rejects weights outside 0..1", () => {
+    expect(() => new HybridRetriever(store, embedder, { denseWeight: 1.5 })).toThrow();
+  });
+});
+
 describe("passesRelevanceGate", () => {
   const hit = (dense?: number) => ({ chunk: store.chunks[0], score: 1, scores: dense === undefined ? { bm25: 3 } : { dense } });
 

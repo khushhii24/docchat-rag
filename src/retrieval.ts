@@ -52,6 +52,8 @@ export class Bm25Retriever implements Retriever {
 export interface HybridOptions {
   rrfK?: number; // 60, as in the paper
   candidates?: number;
+  // share of the fused score given to the dense list; 0.5 = plain RRF
+  denseWeight?: number;
 }
 
 export class HybridRetriever implements Retriever {
@@ -59,6 +61,7 @@ export class HybridRetriever implements Retriever {
   private index: Bm25Index;
   private rrfK: number;
   private candidates: number;
+  private denseWeight: number;
 
   constructor(
     private store: VectorStore,
@@ -68,6 +71,8 @@ export class HybridRetriever implements Retriever {
     this.index = new Bm25Index(store.chunks.map((c) => c.text));
     this.rrfK = options.rrfK ?? 60;
     this.candidates = options.candidates ?? 20;
+    this.denseWeight = options.denseWeight ?? 0.5;
+    if (this.denseWeight < 0 || this.denseWeight > 1) throw new Error("denseWeight must be between 0 and 1");
   }
 
   async retrieve(query: string, k: number): Promise<SearchHit[]> {
@@ -76,12 +81,13 @@ export class HybridRetriever implements Retriever {
     const bm25 = this.index.scores(query);
 
     const fused = new Map<number, number>();
-    const add = (order: number[]) =>
+    // weights are doubled so that 0.5 gives exactly the unweighted RRF scores
+    const add = (order: number[], weight: number) =>
       order.slice(0, this.candidates).forEach((doc, rank) => {
-        fused.set(doc, (fused.get(doc) ?? 0) + 1 / (this.rrfK + rank + 1));
+        fused.set(doc, (fused.get(doc) ?? 0) + (2 * weight) / (this.rrfK + rank + 1));
       });
-    add(rankOrder(dense));
-    add(rankOrder(bm25).filter((i) => bm25[i] > 0)); // skip zero-score chunks
+    add(rankOrder(dense), this.denseWeight);
+    add(rankOrder(bm25).filter((i) => bm25[i] > 0), 1 - this.denseWeight); // skip zero-score chunks
 
     return [...fused.entries()]
       .sort((a, b) => b[1] - a[1] || a[0] - b[0])
@@ -94,14 +100,19 @@ export class HybridRetriever implements Retriever {
   }
 }
 
-export function createRetriever(name: RetrieverName, store: VectorStore, embedder: Embedder): Retriever {
+export function createRetriever(
+  name: RetrieverName,
+  store: VectorStore,
+  embedder: Embedder,
+  hybrid: HybridOptions = {},
+): Retriever {
   switch (name) {
     case "dense":
       return new DenseRetriever(store, embedder);
     case "bm25":
       return new Bm25Retriever(store);
     case "hybrid":
-      return new HybridRetriever(store, embedder);
+      return new HybridRetriever(store, embedder, hybrid);
   }
 }
 

@@ -42,7 +42,7 @@ async function main() {
   const ai = createGemini(requireApiKey());
   const embedder = new GeminiEmbedder(ai, config.embedModel, config.embedDim);
   const rag = new RagPipeline(
-    createRetriever(config.retriever, store, embedder),
+    createRetriever(config.retriever, store, embedder, { denseWeight: config.hybridDenseWeight }),
     new GeminiChat(ai, config.chatModel),
     { topK: config.topK, minScore: config.minScore },
   );
