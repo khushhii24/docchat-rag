@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateRun, findRegressions, isRelevant, renderReport, type EvalCase } from "../src/evaluate.js";
+import { evaluateRun, findRegressions, isRelevant, renderReport, type EvalCase, questionSplit, setupKey } from "../src/evaluate.js";
 import type { Retriever } from "../src/retrieval.js";
 import type { Chunk, SearchHit } from "../src/vectorStore.js";
 
@@ -92,5 +92,25 @@ describe("renderReport", () => {
     expect(md).toContain("| dense@900/150 | 2 |");
     expect(md).toContain("## Refusal gate");
     expect(md).toContain("dense@900/150: price");
+  });
+});
+
+describe("questionSplit", () => {
+  it("always puts the same id in the same half", () => {
+    expect(questionSplit("dpr-batch-size")).toBe(questionSplit("dpr-batch-size"));
+  });
+
+  it("splits a set of ids roughly in half", () => {
+    const ids = Array.from({ length: 200 }, (_, i) => `q-${i}`);
+    const dev = ids.filter((id) => questionSplit(id) === "dev").length;
+    expect(dev).toBeGreaterThan(70);
+    expect(dev).toBeLessThan(130);
+  });
+});
+
+describe("setupKey", () => {
+  it("uses the label when there is one", () => {
+    expect(setupKey({ chunkSize: 1500, chunkOverlap: 200, retriever: "hybrid", label: "hybrid-w0.7" })).toBe("hybrid-w0.7@1500/200");
+    expect(setupKey({ chunkSize: 900, chunkOverlap: 150, retriever: "dense" })).toBe("dense@900/150");
   });
 });

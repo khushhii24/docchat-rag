@@ -1,11 +1,11 @@
-// npm run eval [-- --docs corpus/papers --questions eval/papers-questions.json] [--retrievers bm25] [--chunks 400:80,900:150] [--gate eval/baseline.json] [--save-baseline]
+// npm run eval [-- --docs corpus/papers --questions eval/papers-questions.json] [--split dev|test] [--retrievers bm25] [--dense-weights 0.5,0.7] [--chunks 400:80,900:150] [--gate eval/baseline.json] [--save-baseline]
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { config } from "./config.js";
 import { buildChunks } from "./corpus.js";
 import { CachedEmbedder } from "./embedCache.js";
-import { evaluateRun, findRegressions, renderReport, type EvalCase, type RunResult, type RunSetup } from "./evaluate.js";
+import { evaluateRun, findRegressions, questionSplit, renderReport, type EvalCase, type RunResult, type RunSetup } from "./evaluate.js";
 import { createGemini, GeminiEmbedder, type Embedder } from "./gemini.js";
 import { loadDocuments } from "./loaders.js";
 import { createRetriever, parseRetrieverName } from "./retrieval.js";
@@ -15,6 +15,8 @@ const { values: args } = parseArgs({
   options: {
     questions: { type: "string", default: "eval/questions.json" },
     docs: { type: "string" },
+    split: { type: "string" },
+    "dense-weights": { type: "string" },
     retrievers: { type: "string" },
     chunks: { type: "string" },
     k: { type: "string" },
@@ -47,8 +49,14 @@ function validateCases(cases: EvalCase[]): void {
 }
 
 async function main() {
-  const cases = JSON.parse(await readFile(args.questions!, "utf8")) as EvalCase[];
-  validateCases(cases);
+  const all = JSON.parse(await readFile(args.questions!, "utf8")) as EvalCase[];
+  validateCases(all);
+  if (args.split && args.split !== "dev" && args.split !== "test") throw new Error("--split must be dev or test");
+  const cases = args.split ? all.filter((c) => questionSplit(c.id) === args.split) : all;
+  if (args.split) console.log(`Using the ${args.split} split: ${cases.length} of ${all.length} questions`);
+
+  const denseWeights = (args["dense-weights"] ?? String(config.hybridDenseWeight)).split(",").map(Number);
+  if (denseWeights.some((w) => !(w >= 0 && w <= 1))) throw new Error("--dense-weights must be numbers between 0 and 1");
 
   const retrievers = (args.retrievers ?? (config.apiKey ? "dense,bm25,hybrid" : "bm25")).split(",").map(parseRetrieverName);
   const needsEmbeddings = retrievers.some((r) => r !== "bm25");
@@ -76,9 +84,15 @@ async function main() {
       pending.map((c, i) => ({ ...c, embedding: vectors[i] ?? [] })),
       config.embedModel,
     );
-    for (const name of retrievers) {
-      const setup: RunSetup = { chunkSize: size, chunkOverlap: overlap, retriever: name };
-      const run = await evaluateRun(setup, store.chunks, createRetriever(name, store, embedder!), cases, k, config.minScore);
+    const variants = retrievers.flatMap((name) =>
+      name === "hybrid" && (denseWeights.length > 1 || denseWeights[0] !== 0.5)
+        ? denseWeights.map((w) => ({ name, label: `hybrid-w${w}`, denseWeight: w }))
+        : [{ name, label: undefined as string | undefined, denseWeight: denseWeights[0] }],
+    );
+    for (const { name, label, denseWeight } of variants) {
+      const setup: RunSetup = { chunkSize: size, chunkOverlap: overlap, retriever: name, label };
+      const retriever = createRetriever(name, store, embedder!, { denseWeight });
+      const run = await evaluateRun(setup, store.chunks, retriever, cases, k, config.minScore);
       runs.push(run);
       const m = run.metrics;
       console.log(

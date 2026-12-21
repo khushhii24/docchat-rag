@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // Scoring for eval.ts. No file or network access in here.
 import {
   bootstrapCI,
@@ -27,9 +28,17 @@ export interface RunSetup {
   chunkSize: number;
   chunkOverlap: number;
   retriever: RetrieverName;
+  label?: string; // e.g. "hybrid-w0.7"; defaults to the retriever name
 }
 
-export const setupKey = (s: RunSetup) => `${s.retriever}@${s.chunkSize}/${s.chunkOverlap}`;
+export const setupKey = (s: RunSetup) => `${s.label ?? s.retriever}@${s.chunkSize}/${s.chunkOverlap}`;
+
+// Stable half/half split by question id, so settings can be tuned on "dev"
+// and reported on "test" without the test questions influencing the choice.
+export type Split = "dev" | "test";
+export function questionSplit(id: string): Split {
+  return createHash("sha256").update(id).digest()[0] % 2 === 0 ? "dev" : "test";
+}
 
 export interface QuestionResult {
   id: string;
