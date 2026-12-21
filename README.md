@@ -51,7 +51,7 @@ It reports hit@1, recall@k, MRR and nDCG@k, each with a 95% bootstrap confidence
 
 ### Results on ML papers
 
-The two sample docs in `docs/` are too small to tell retrievers apart, so the real test set is 11 arXiv papers (Transformer, BERT, Sentence-BERT, DPR, ColBERT, RAG, LoRA, HyDE, Lost in the Middle, RAGAS, Self-RAG): 177 pages, about 100k words. `eval/papers-questions.json` has 100 questions: 88 answerable (44 asking for an exact fact, 44 reworded so they avoid the paper's wording) and 12 that none of the papers answer. The PDFs aren't in the repo; `npm run fetch-corpus` downloads them from arXiv.
+The two sample docs in `docs/` are too small to tell retrievers apart, so the real test set is 11 arXiv papers (Transformer, BERT, Sentence-BERT, DPR, ColBERT, RAG, LoRA, HyDE, Lost in the Middle, RAGAS, Self-RAG): 177 pages, about 100k words. `eval/papers-questions.json` has 120 questions: 88 answerable (44 asking for an exact fact, 44 reworded so they avoid the paper's wording) and 32 that none of the papers answer (12 in the first version, 20 added later; the tables below that say "100 questions" are from the first version). The PDFs aren't in the repo; `npm run fetch-corpus` downloads them from arXiv.
 
 ```bash
 npm run fetch-corpus
@@ -117,6 +117,16 @@ Leaning towards dense fixes most of what plain RRF lost, but still doesn't beat 
 
 Only 4 unanswerable questions landed in the test half, so the refusal number is very rough; more unanswerable questions are the obvious next addition. The default in `.env.example` stays at 0.45 because the right value depends on the documents: papers on one topic score everything higher than a mixed folder would.
 
+**20 more unanswerable questions.** Written after 0.72 was chosen, so all of them are unseen. Dense at 0.72 refused **12 of 20**. The pattern in what got through is the useful part:
+
+| Refused (nothing close in the papers) | Answered anyway (a near-miss in the papers) |
+|---|---|
+| GraphRAG, Mamba, KIVI, Gemini 1.5 context, ColPali, MTEB leaderboard, ViT patch size, semantic chunking | DoRA (landed on LoRA), PLAID (ColBERT), Sentence-T5 (Sentence-BERT), grouped-query attention (Transformer), Corrective RAG and monoT5 (Self-RAG), late chunking, RAG-Fusion |
+
+A similarity threshold can tell "nothing about this here" from "something about this here", but not "a similar method" from "this method": a question about DoRA is genuinely close to the LoRA paper. Those cases have to be caught at the answer step, where the prompt tells the model to say it couldn't find the answer. That's what answer-level evaluation will measure.
+
+Across all 32 unanswerable questions, 0.72 refuses 69% and wrongly refuses 2 of 88 answerable ones (2%).
+
 The free Gemini tier allows 1000 embedding texts a day, so the embedding cache saves as it goes; 400 and 900-character runs for dense and hybrid will follow.
 
 ## Settings
@@ -148,7 +158,7 @@ For a few thousand chunks, looping over an array is fast enough and needs no set
 ## Next
 
 - A reranker over the top 20 (weighted fusion didn't beat dense)
-- More unanswerable questions, so the refusal numbers mean something
+- Answer-level evaluation: does the model refuse the near-miss questions the threshold lets through?
 - Picking MIN_SCORE from a sample of the user's own documents
 - Scoring the answers too, not just retrieval (citation accuracy, refusals)
 
