@@ -1,5 +1,7 @@
 # DocChat
 
+[![CI](https://github.com/khushhii24/docchat-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/khushhii24/docchat-rag/actions/workflows/ci.yml)
+
 Ask questions about your own PDFs and notes. DocChat finds the relevant passages, sends them to Gemini, and streams back an answer that cites the file and page each claim came from. If nothing in the documents is relevant, it tells you that instead of guessing.
 
 It doesn't use LangChain or a vector database. The chunker, vector search, BM25, rank fusion and eval metrics are all plain TypeScript in `src/`, which makes it easy to see what each step does. The only external AI service is the Gemini API, for embeddings and chat.
