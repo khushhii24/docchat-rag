@@ -91,11 +91,35 @@ Dense vs BM25 vs hybrid at 1500-character chunks (recall@4, 95% CI):
 
   0.70 looks like the best trade-off, but it was picked on the same 100 questions, so it is optimistic. A held-out set of questions would give an honest number.
 
+### Tuning on one half, reporting on the other
+
+Picking settings on the same questions you report on flatters the result, so the questions are now split in two by a hash of their id: 56 "dev" questions for tuning and 44 "test" questions for reporting (`--split dev|test`). All of this ran on cached embeddings.
+
+**Weighted fusion.** Hybrid now takes a dense weight (`HYBRID_DENSE_WEIGHT`, 0.5 = plain RRF). On dev:
+
+| Retriever | recall@4 | MRR | nDCG@4 |
+|---|---|---|---|
+| dense | **0.77** | 0.49 | **0.55** |
+| hybrid, weight 0.5 (plain RRF) | 0.69 | 0.44 | 0.49 |
+| hybrid, weight 0.7 | 0.71 | 0.49 | 0.53 |
+| hybrid, weight 0.8 / 0.9 | 0.71 | 0.49 | 0.53 |
+
+Leaning towards dense fixes most of what plain RRF lost, but still doesn't beat dense alone. On the 44 test questions dense, BM25 and hybrid at 0.7 are within 0.03 of each other and none of the differences is significant (dense recall@4 is 0.65 there; the test half happens to be harder). So dense stays the default. On this corpus the keyword list adds noise faster than it adds the exact-term matches it is good at.
+
+**Refusal threshold.** Swept on dev only: 0.70 refused 6 of 8 unanswerable questions and 0.72 refused 7 of 8, both without refusing any answerable question; 0.73 started refusing real ones. Chosen: 0.72. On the test half that gives:
+
+| MIN_SCORE 0.72, dense | Result |
+|---|---|
+| Unanswerable correctly refused | 3 of 4 |
+| Answerable wrongly refused | 2 of 40 (5%) |
+
+Only 4 unanswerable questions landed in the test half, so the refusal number is very rough; more unanswerable questions are the obvious next addition. The default in `.env.example` stays at 0.45 because the right value depends on the documents: papers on one topic score everything higher than a mixed folder would.
+
 The free Gemini tier allows 1000 embedding texts a day, so the embedding cache saves as it goes; 400 and 900-character runs for dense and hybrid will follow.
 
 ## Settings
 
-All in `.env` (see `.env.example`): `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`, `EMBED_DIM`, `RETRIEVER`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SCORE`, `PORT`.
+All in `.env` (see `.env.example`): `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`, `EMBED_DIM`, `RETRIEVER`, `HYBRID_DENSE_WEIGHT`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SCORE`, `PORT`.
 
 ## Code layout
 
@@ -121,9 +145,9 @@ For a few thousand chunks, looping over an array is fast enough and needs no set
 
 ## Next
 
-- Weighted fusion or a reranker, since plain RRF lost to dense alone
-- A held-out question set to set MIN_SCORE honestly
-- Reranking the top results
+- A reranker over the top 20 (weighted fusion didn't beat dense)
+- More unanswerable questions, so the refusal numbers mean something
+- Picking MIN_SCORE from a sample of the user's own documents
 - Scoring the answers too, not just retrieval (citation accuracy, refusals)
 
 ## License
