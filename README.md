@@ -43,6 +43,7 @@ If the best chunk's cosine score is under `MIN_SCORE` (0.45), the app replies "n
 npm run eval                                  # all retrievers (needs the API key)
 npm run eval -- --retrievers bm25             # no key needed
 npm run eval -- --chunks 400:80,900:150,1500:200
+npm run eval:answers -- --split test --min-score 0.72   # asks the chat model, scores its replies
 ```
 
 It reports hit@1, recall@k, MRR and nDCG@k, each with a 95% bootstrap confidence interval, and writes a markdown report to `eval/results/latest.md`. When comparing two setups it uses a paired bootstrap over the same questions, so a difference is only called real when its interval doesn't include zero. Embeddings are cached in `storage/`, so trying different chunk sizes is cheap after the first run.
@@ -123,11 +124,30 @@ Only 4 unanswerable questions landed in the test half, so the refusal number is 
 |---|---|
 | GraphRAG, Mamba, KIVI, Gemini 1.5 context, ColPali, MTEB leaderboard, ViT patch size, semantic chunking | DoRA (landed on LoRA), PLAID (ColBERT), Sentence-T5 (Sentence-BERT), grouped-query attention (Transformer), Corrective RAG and monoT5 (Self-RAG), late chunking, RAG-Fusion |
 
-A similarity threshold can tell "nothing about this here" from "something about this here", but not "a similar method" from "this method": a question about DoRA is genuinely close to the LoRA paper. Those cases have to be caught at the answer step, where the prompt tells the model to say it couldn't find the answer. That's what answer-level evaluation will measure.
+A similarity threshold can tell "nothing about this here" from "something about this here", but not "a similar method" from "this method": a question about DoRA is genuinely close to the LoRA paper. Those cases have to be caught at the answer step, where the prompt tells the model to say it couldn't find the answer. Answer-level evaluation (below) measures that.
 
 Across all 32 unanswerable questions, 0.72 refuses 69% and wrongly refuses 2 of 88 answerable ones (2%).
 
 The free Gemini tier allows 1000 embedding texts a day, so the embedding cache saves as it goes; 400 and 900-character runs for dense and hybrid will follow.
+
+### Scoring the answers, not just retrieval
+
+`npm run eval:answers` sends every question to the chat model (gemini-3.5-flash-lite, top 4 dense chunks at 1500 characters), including the ones the relevance gate would block, so the gate and the model can be scored separately. Replies are cached, so re-scoring is free.
+
+**Unanswerable questions (all 32).** The model said it couldn't find the answer for **32 of 32**, including every near-miss the threshold let through: asked about DoRA with LoRA passages in front of it, it replied that it could not find information about DoRA. With this prompt and model, the gate isn't what stops off-topic questions; the instruction is.
+
+**Test half (40 answerable, 12 unanswerable):**
+
+| | Model alone | Gate + model |
+|---|---|---|
+| Unanswerable refused | 12 of 12 | 12 of 12 |
+| Answerable wrongly refused | 3 of 40 (8%) | 3 of 40 (8%) |
+| Answer cites a source that holds the answer | 68% [51, 81] | |
+| ...when that source was retrieved at all | 96% [88, 100] | |
+
+So citations are accurate when retrieval does its job; nearly all the missing citation accuracy is retrieval missing the passage. What the model does then is the weak spot: in 11 of 40 answerable questions the right passage wasn't among the four, and instead of refusing, the model answered from whatever was there. Some of those answers are fine (the fact also appears in another passage), some are incomplete, and one is wrong: DPR's passages are 100 *words*, and the model said 100 *tokens*. Refusing well on off-topic questions doesn't mean refusing when the evidence is merely thin.
+
+Two of the three false refusals were the gate and the model agreeing the passages didn't help, which is what should happen when retrieval misses. The third (Self-RAG's training hyperparameters) had the right paper retrieved but not the table, so the model was being honest.
 
 ## Settings
 
@@ -146,6 +166,7 @@ src/
   ingest.ts                           indexing CLI
   metrics.ts, evaluate.ts, eval.ts    metrics, bootstrap CIs, eval runner
   embedCache.ts                       on-disk embedding cache for eval
+  answers.ts, answerEval.ts           answer-level eval: refusals, citation accuracy
 tests/                                Vitest, uses fake embedders so no key is needed
 ```
 
@@ -158,9 +179,8 @@ For a few thousand chunks, looping over an array is fast enough and needs no set
 ## Next
 
 - A reranker over the top 20 (weighted fusion didn't beat dense)
-- Answer-level evaluation: does the model refuse the near-miss questions the threshold lets through?
 - Picking MIN_SCORE from a sample of the user's own documents
-- Scoring the answers too, not just retrieval (citation accuracy, refusals)
+- Making the model refuse when retrieval missed: a reranker or a check that the answer is actually supported by a cited passage
 
 ## License
 
