@@ -11,7 +11,7 @@ function num(name: string, fallback: number): number {
 
 export const config = {
   apiKey: process.env.GEMINI_API_KEY ?? "",
-  chatModel: process.env.CHAT_MODEL ?? "gemini-flash-latest",
+  chatModel: process.env.CHAT_MODEL ?? "gemini-3.5-flash-lite",
   embedModel: process.env.EMBED_MODEL ?? "gemini-embedding-001",
   embedDim: num("EMBED_DIM", 768),
   docsDir: process.env.DOCS_DIR ?? "docs",
