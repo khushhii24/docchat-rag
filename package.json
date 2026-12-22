@@ -11,7 +11,8 @@
     "eval": "tsx src/eval.ts",
     "typecheck": "tsc --noEmit",
     "models": "tsx src/models.ts",
-    "fetch-corpus": "tsx scripts/fetch-corpus.ts"
+    "fetch-corpus": "tsx scripts/fetch-corpus.ts",
+    "eval:answers": "tsx src/answerEval.ts"
   },
   "keywords": [],
   "author": "",
