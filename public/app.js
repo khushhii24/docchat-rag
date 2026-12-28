@@ -6,6 +6,8 @@ const reader = $("reader"), desk = $("desk"), stack = $("stack");
 const documents = new Map(); // file name -> { title, pages }
 let history = [];
 let chosen = null; // names of the documents this chat answers from, null = all of them
+let picking = null; // while a new chat is being set up: { names, back }
+let session = 0; // which chat an upload belongs to
 let chatId = 0; // goes up on "New chat", so a late answer can't land in the new one
 let readerRequest = 0;
 let lastCite = null;
@@ -165,6 +167,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeReade
 // ---- which documents this chat answers from ----
 
 function inChat() {
+  if (picking) return [...picking.names];
   const names = [...documents.keys()];
   const kept = chosen ? names.filter((name) => chosen.has(name)) : names;
   return kept.length ? kept : names;
@@ -178,7 +181,9 @@ function choose(names) {
 
 function showChoice() {
   const names = inChat();
-  input.placeholder = names.length === 1 ? `Ask about ${documents.get(names[0]).title}` : `Ask about these ${names.length} documents`;
+  if (picking) send.disabled = !names.length;
+  input.placeholder = !names.length ? "Choose a document first" : names.length > 1 ? `Ask about ${names.length} documents`
+    : matchMedia("(max-width: 860px)").matches ? "Ask this document" : `Ask about ${documents.get(names[0]).title}`;
   // the sample questions only make sense for the documents that come with the project
   $("samples").hidden = !["employee-handbook.md", "product-faq.md"].every((name) => names.includes(name));
   renderStack();
@@ -186,8 +191,20 @@ function showChoice() {
 
 /** The chat's other documents, as sheets lying behind the open one. A long list becomes a menu. */
 function renderStack() {
+  if (picking) { stack.replaceChildren(); return; }
   const inside = inChat();
   const outside = [...documents.keys()].filter((name) => !inside.includes(name));
+  const sheets = [];
+  const layer = (text, title, onClick) => {
+    const button = el("button", "", text);
+    button.type = "button";
+    button.title = title;
+    button.addEventListener("click", onClick);
+    sheets.push(button);
+    return button;
+  };
+  if (canAdd) layer("Add documents", "Add documents to this chat", pickFiles).className = "blank";
+
   if (inside.length > 4 || outside.length) {
     const menu = el("select");
     menu.setAttribute("aria-label", "Choose a document");
@@ -201,18 +218,91 @@ function renderStack() {
     if (outside.length) menu.append(group("In this chat", inside), group("Not in this chat", outside));
     else menu.append(...options(inside));
     menu.addEventListener("change", () => openDocument(menu.value));
-    stack.replaceChildren(menu);
-    return;
+    sheets.push(menu);
+  } else {
+    for (const name of inside) {
+      if (name === current) continue;
+      layer(documents.get(name).title, "Open this document", () => { openDocument(name); desk.focus({ preventScroll: true }); });
+    }
   }
-  const others = inside.filter((name) => name !== current);
-  stack.replaceChildren(...others.map((name, i) => {
-    const button = el("button", "", documents.get(name).title);
+  const depthOfLast = sheets.at(-1)?.tagName === "SELECT" ? 0 : 1;
+  sheets.forEach((sheet, i) => sheet.style.setProperty("--depth", sheets.length - 1 - i + depthOfLast));
+  stack.replaceChildren(...sheets);
+}
+
+// ---- starting a new chat ----
+
+/** Turns the paper into a page for choosing documents. The old chat is kept until the first question. */
+function startPicking() {
+  if (picking) return;
+  const turns = [...thread.children].filter((node) => !node.classList.contains("pending"));
+  picking = { names: new Set(), back: { turns, history, session, names: inChat() } };
+  session = ++chatId;
+  history = [];
+  thread.replaceChildren();
+  $("intro").hidden = false;
+  $("back").textContent = "Done";
+  reader.classList.add("open");
+  showPicker();
+}
+
+function stopPicking() {
+  picking = null;
+  $("back").textContent = "Back to chat";
+  send.disabled = false;
+}
+
+function showPicker() {
+  readerRequest++; // a document that is still loading shouldn't cover this page
+  const sheet = el("article", "sheet picker");
+  sheet.append(el("h2", "", "What should this chat read?"));
+
+  if (canAdd) {
+    const add = el("div", "picker-add");
+    const button = el("button", "", "Add documents");
     button.type = "button";
-    button.title = "Open this document";
-    button.style.setProperty("--depth", others.length - i);
-    button.addEventListener("click", () => { openDocument(name); desk.focus({ preventScroll: true }); });
-    return button;
-  }));
+    button.addEventListener("click", pickFiles);
+    add.append(button, el("span", "", "or drop them anywhere on the page. PDF, .md or .txt."));
+    sheet.append(add);
+  }
+
+  const boxes = el("div", "picker-list");
+  for (const [name, { title }] of documents) {
+    const row = el("label");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = picking.names.has(name);
+    box.addEventListener("change", () => {
+      if (box.checked) picking.names.add(name);
+      else picking.names.delete(name);
+      showChoice();
+    });
+    row.append(box, el("span", "", title));
+    boxes.append(row);
+  }
+  sheet.append(boxes);
+
+  if (picking.back.turns.length) {
+    const back = el("button", "picker-back", "Go back to your last chat");
+    back.type = "button";
+    back.addEventListener("click", () => {
+      const { turns, history: old, session: oldSession, names } = picking.back;
+      stopPicking();
+      session = oldSession;
+      history = old;
+      thread.replaceChildren(...turns);
+      $("intro").hidden = true;
+      closeReader();
+      choose(names); // files added for the new chat stay out of this one
+      openDocument(inChat().includes(current) ? current : inChat()[0]);
+    });
+    sheet.append(back);
+  }
+  desk.replaceChildren(sheet);
+  desk.scrollTop = 0;
+  void desk.offsetHeight;
+  light(false);
+  showChoice();
 }
 
 /** The small actions in the corner of the open document. */
@@ -249,8 +339,7 @@ async function loadList() {
   return data.documents;
 }
 
-/** mode "here" adds to the current chat, "new" starts one with only these files. */
-function addFiles(files, mode) {
+function addFiles(files) {
   const jobs = [...files].map((file) => {
     const row = el("div", "upload");
     const status = el("span", "", "Waiting");
@@ -260,10 +349,11 @@ function addFiles(files, mode) {
   });
   if (!jobs.length) return;
   $("uploads").hidden = false;
-  adding = adding.then(() => sendAll(jobs, mode));
+  const target = session;
+  adding = adding.then(() => sendAll(jobs, target));
 }
 
-async function sendAll(jobs, mode) {
+async function sendAll(jobs, target) {
   const done = [];
   for (const { file, row, status } of jobs) {
     row.scrollIntoView({ block: "nearest" });
@@ -279,9 +369,10 @@ async function sendAll(jobs, mode) {
       if (!res.ok) throw new Error((await res.json()).error);
       documents.delete(file.name); // forget the old text if this replaced a file
       await loadList();
-      // the old chat stays until the first new file is ready, so a failed upload loses nothing
-      if (mode === "new" && !done.length) startChat([file.name]);
-      else if (chosen) choose([...inChat(), file.name]);
+      // if another chat was started meanwhile, the file only goes to the library
+      if (target === session && picking) picking.names.add(file.name);
+      else if (target === session && chosen) choose([...inChat(), file.name]);
+      if (picking) showPicker();
       else showChoice();
       status.textContent = "Added";
       row.classList.add("added");
@@ -298,8 +389,8 @@ async function sendAll(jobs, mode) {
       clearTimeout(slow);
     }
   }
-  if (!done.length) return;
-  if (mode === "here" && thread.children.length) {
+  if (!done.length || picking || target !== session) return;
+  if (thread.children.length) {
     const what = done.length === 1 ? documents.get(done[0])?.title ?? done[0] : `${done.length} documents`;
     thread.append(el("p", "joined", `${what} joined this chat`));
     scroll.scrollTop = scroll.scrollHeight;
@@ -333,39 +424,20 @@ function deleteButton(name) {
   return button;
 }
 
-const addMenu = $("add-menu");
-let addMode = "here";
-function toggleMenu(open) {
-  addMenu.hidden = !open;
-  $("add").setAttribute("aria-expanded", String(open));
-}
-$("add").addEventListener("click", () => toggleMenu(addMenu.hidden));
-addMenu.addEventListener("click", (e) => {
-  const option = e.target.closest("[data-mode]");
-  if (!option) return;
-  addMode = option.dataset.mode;
-  toggleMenu(false);
-  $("files").click();
-});
-document.addEventListener("click", (e) => { if (!e.target.closest(".actions")) toggleMenu(false); });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !addMenu.hidden) { toggleMenu(false); $("add").focus(); }
-});
-$("files").addEventListener("change", (e) => { addFiles(e.target.files, addMode); e.target.value = ""; });
+function pickFiles() { $("files").click(); }
+$("add").addEventListener("click", pickFiles);
+$("files").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
 
-// dragging: the left half of the window adds to this chat, the right half starts a new one
 const carriesFiles = (e) => canAdd && e.dataTransfer?.types.includes("Files");
-const sideOf = (e) => (e.clientX < innerWidth / 2 ? "here" : "new");
 addEventListener("dragover", (e) => {
   if (!carriesFiles(e)) return;
   e.preventDefault();
   $("drop").hidden = false;
-  for (const side of $("drop").children) side.classList.toggle("over", side.dataset.mode === sideOf(e));
 });
 addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("drop").hidden = true; });
 addEventListener("drop", (e) => {
   $("drop").hidden = true;
-  if (carriesFiles(e)) { e.preventDefault(); addFiles(e.dataTransfer.files, sideOf(e)); }
+  if (carriesFiles(e)) { e.preventDefault(); addFiles(e.dataTransfer.files); }
 });
 
 // ---- chat ----
@@ -408,14 +480,20 @@ function renderAnswer(container, raw, sources, done) {
 async function ask(raw) {
   const question = raw.trim();
   if (!question || send.disabled) return;
+  if (picking) { // the first question settles which documents this chat has
+    const names = inChat();
+    stopPicking();
+    choose(names);
+    current = names[0];
+    reader.classList.remove("open");
+  }
   const chat = chatId;
   input.value = "";
   resize();
   send.disabled = true;
   $("intro").hidden = true;
-  $("new-chat").hidden = false;
 
-  const turn = el("article", "turn");
+  const turn = el("article", "turn pending");
   const answerBox = el("div", "answer");
   answerBox.append(el("p", "waiting", "Reading the documents…"));
   turn.append(el("h2", "question", question), answerBox);
@@ -470,6 +548,7 @@ async function ask(raw) {
     resize();
   } finally {
     if (chat === chatId) {
+      turn.classList.remove("pending");
       send.disabled = false;
       if (!matchMedia("(max-width: 860px)").matches) input.focus();
     }
@@ -486,21 +565,7 @@ input.addEventListener("keydown", (e) => {
 });
 $("form").addEventListener("submit", (e) => { e.preventDefault(); ask(input.value); });
 $("samples").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") ask(e.target.textContent); });
-/** Clears the conversation. With names, the new chat answers only from those documents. */
-function startChat(names) {
-  chatId++;
-  history = [];
-  thread.replaceChildren();
-  $("intro").hidden = false;
-  $("new-chat").hidden = true;
-  send.disabled = false;
-  if (names) choose(names);
-}
-$("new-chat").addEventListener("click", () => {
-  startChat();
-  if (current) openDocument(current);
-  input.focus();
-});
+$("new-chat").addEventListener("click", startPicking);
 
 // ---- start ----
 

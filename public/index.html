@@ -16,16 +16,7 @@
 <section class="chat" aria-label="Chat">
   <header>
     <h1>DocChat</h1>
-    <div class="actions">
-      <button type="button" class="quiet" id="new-chat" title="Clears the conversation and keeps its documents" hidden>New chat</button>
-      <button type="button" class="add" id="add" aria-expanded="false" aria-controls="add-menu" hidden>Add documents</button>
-      <div class="add-menu" id="add-menu" hidden>
-        <button type="button" data-mode="here"><b>Add to this chat</b><span>Carry on, with more documents to answer from.</span></button>
-        <button type="button" data-mode="new"><b>Start a new chat</b><span>A clean page that answers only from the files you pick.</span></button>
-        <p>PDF, .md or .txt, up to 20 MB each. Pick as many as you like.</p>
-      </div>
-      <input type="file" id="files" accept=".pdf,.md,.txt" multiple hidden>
-    </div>
+    <button type="button" class="new" id="new-chat">New chat</button>
   </header>
   <div class="scroll" id="scroll">
     <div class="intro" id="intro">
@@ -42,6 +33,8 @@
   </div>
   <div class="uploads" id="uploads" role="status" hidden></div>
   <form id="form">
+    <button type="button" class="attach" id="add" title="Add documents to this chat" aria-label="Add documents to this chat" hidden></button>
+    <input type="file" id="files" accept=".pdf,.md,.txt" multiple hidden>
     <label for="input" class="hidden-label">Your question</label>
     <textarea id="input" rows="1" placeholder="Ask about the documents" maxlength="2000" required></textarea>
     <button id="send">Ask</button>
@@ -55,10 +48,7 @@
   <nav class="stack" id="stack" aria-label="Other documents"></nav>
   <div class="desk" id="desk" tabindex="0" role="region" aria-label="Document text"></div>
 </section>
-<div class="drop" id="drop" hidden>
-  <div data-mode="here"><p>Add to this chat</p></div>
-  <div data-mode="new"><p>Start a new chat</p></div>
-</div>
+<div class="drop" id="drop" hidden><p>Drop to add to this chat</p></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

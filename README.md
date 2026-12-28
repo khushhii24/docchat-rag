@@ -21,7 +21,7 @@ npm run ingest         # indexes everything in ./docs
 npm start              # http://localhost:3000
 ```
 
-To ask about your own files, click **Add documents** or drag them onto the page, as many at once as you like (PDF, `.md` or `.txt`, up to 20 MB each). You choose whether they join the current chat or start a new one that answers only from those files. Any document can also be left out of a chat, or brought back in. Files are saved in `storage/uploads.json` on your computer, and their text is sent to the Gemini API to be embedded and to answer questions. Long PDFs can take a few minutes on the free tier because of its per-minute limits.
+To ask about your own files, click **Add documents** (or the + in the question box) or drag them onto the page, as many at once as you like (PDF, `.md` or `.txt`, up to 20 MB each). They join the current chat. **New chat** opens a page where you add files or tick the documents that chat should answer from. Any document can also be left out of a chat, or brought back in. Files are saved in `storage/uploads.json` on your computer, and their text is sent to the Gemini API to be embedded and to answer questions. Long PDFs can take a few minutes on the free tier because of its per-minute limits.
 
 Everyone who can open the site sees the added files, so `render.yaml` turns this off for the public demo (`ALLOW_UPLOADS=false`).
 
