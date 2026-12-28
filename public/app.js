@@ -466,7 +466,19 @@ function renderAnswer(container, raw, sources, done) {
       button.setAttribute("aria-pressed", "false");
       button.addEventListener("click", () => showCitation(button, source, part.claim));
       button.show = () => showCitation(button, source, part.claim, { openOnPhone: false });
-      line.append(button);
+      // keep the number on the same line as the word before it
+      let group = line.lastChild;
+      if (!group?.classList?.contains("together")) {
+        const before = group;
+        group = el("span", "together");
+        if (before?.nodeType === Node.TEXT_NODE) {
+          const cut = before.data.trimEnd().lastIndexOf(" ") + 1;
+          group.append(before.data.slice(cut));
+          before.data = before.data.slice(0, cut);
+        }
+        line.append(group);
+      }
+      group.append(button);
     }
     if (!bullet) nodes.push(line);
     else {

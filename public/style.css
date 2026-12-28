@@ -66,6 +66,7 @@ h1 { margin: 0; font: 600 27px/1 var(--serif); letter-spacing: -.01em; }
 .answer ul { padding: 0; list-style: none; }
 .answer li { position: relative; padding-left: 20px; margin-bottom: 7px; }
 .answer li::before { content: ""; position: absolute; left: 0; top: .78em; width: 9px; height: 1px; background: var(--muted); }
+.together { white-space: nowrap; }
 .waiting { color: var(--muted); }
 .failed { color: #ffb8a3; }
 .cite {

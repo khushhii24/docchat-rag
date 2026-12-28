@@ -4,6 +4,10 @@
 
 Ask questions about your own PDFs and notes. DocChat finds the relevant passages, sends them to Gemini, and streams back an answer that cites the file and page each claim came from. If nothing in the documents is relevant, it tells you that instead of guessing.
 
+![An answer about working from another country on the left. On the right, the employee handbook is open with the matching sentence lit up and underlined in red.](.github/screenshot.jpg)
+
+Clicking a source number opens the document and lights up the closest matching sentence, so every answer can be checked.
+
 It doesn't use LangChain or a vector database. The chunker, vector search, BM25, rank fusion and eval metrics are all plain TypeScript in `src/`, which makes it easy to see what each step does. The only external AI service is the Gemini API, for embeddings and chat.
 
 Stack: TypeScript, Node.js, Express, Gemini API, Vitest.
