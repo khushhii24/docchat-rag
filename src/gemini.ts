@@ -18,6 +18,7 @@ export class GeminiEmbedder implements Embedder {
     private ai: GoogleGenAI,
     readonly model: string,
     private dimensions: number,
+    private attempts = 6,
   ) {}
 
   private async embed(texts: string[], taskType: string): Promise<number[][]> {
@@ -30,6 +31,7 @@ export class GeminiEmbedder implements Embedder {
           contents: batch,
           config: { taskType, outputDimensionality: this.dimensions },
         }),
+        this.attempts,
       );
       const vectors = res.embeddings?.map((e) => e.values ?? []) ?? [];
       if (vectors.length !== batch.length || vectors.some((v) => v.length === 0)) {
@@ -54,6 +56,7 @@ export class GeminiChat implements ChatModel {
   constructor(
     private ai: GoogleGenAI,
     private model: string,
+    private attempts = 6,
   ) {}
 
   async *stream(systemPrompt: string, userPrompt: string): AsyncIterable<string> {
@@ -63,6 +66,7 @@ export class GeminiChat implements ChatModel {
         contents: userPrompt,
         config: { systemInstruction: systemPrompt, temperature: 0.2 },
       }),
+      this.attempts,
     );
     for await (const chunk of response) {
       if (chunk.text) yield chunk.text;

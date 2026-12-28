@@ -1,0 +1,18 @@
+# Render reads this file to deploy the demo. The key is typed into Render, never stored here.
+services:
+  - type: web
+    name: docchat-rag
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run ingest
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DEMO_NOTE
+        value: "Demo with two sample documents about a made-up company. Please don't type anything private."

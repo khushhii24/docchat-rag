@@ -1,32 +1,13 @@
-import express, { type Request, type Response } from "express";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { createApp } from "./app.js";
 import { config, requireApiKey } from "./config.js";
 import { createGemini, GeminiChat, GeminiEmbedder } from "./gemini.js";
-import { RagPipeline, type Turn } from "./rag.js";
+import { loadDocuments } from "./loaders.js";
+import { RagPipeline } from "./rag.js";
 import { createRetriever } from "./retrieval.js";
 import { VectorStore } from "./vectorStore.js";
 
-const MAX_QUESTION_CHARS = 2000;
-const MAX_HISTORY = 8;
-
-function parseBody(body: unknown): { question: string; history: Turn[] } | string {
-  if (typeof body !== "object" || body === null) return "Request body must be JSON.";
-  const { question, history = [] } = body as { question?: unknown; history?: unknown };
-  if (typeof question !== "string" || !question.trim()) return "question must be a non-empty string.";
-  if (question.length > MAX_QUESTION_CHARS) return `question must be at most ${MAX_QUESTION_CHARS} characters.`;
-  if (!Array.isArray(history)) return "history must be an array.";
-  const turns = history
-    .filter(
-      (t): t is Turn =>
-        typeof t === "object" && t !== null &&
-        (t.role === "user" || t.role === "assistant") &&
-        typeof t.content === "string",
-    )
-    .slice(-MAX_HISTORY)
-    .map((t) => ({ role: t.role, content: t.content.slice(0, MAX_QUESTION_CHARS) }));
-  return { question: question.trim(), history: turns };
-}
+// someone is waiting for the answer, so give up much sooner than ingest and eval do
+const CHAT_ATTEMPTS = 2;
 
 async function main() {
   const store = await VectorStore.load(config.indexPath);
@@ -40,44 +21,30 @@ async function main() {
   }
 
   const ai = createGemini(requireApiKey());
-  const embedder = new GeminiEmbedder(ai, config.embedModel, config.embedDim);
+  const embedder = new GeminiEmbedder(ai, config.embedModel, config.embedDim, CHAT_ATTEMPTS);
   const rag = new RagPipeline(
     createRetriever(config.retriever, store, embedder, { denseWeight: config.hybridDenseWeight }),
-    new GeminiChat(ai, config.chatModel),
+    new GeminiChat(ai, config.chatModel, CHAT_ATTEMPTS),
     { topK: config.topK, minScore: config.minScore },
   );
 
-  const app = express();
-  app.use(express.json({ limit: "64kb" }));
-  app.use(express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public")));
+  // Only files that were indexed: a new file in the folder isn't searchable until the next ingest.
+  const indexed = new Set(store.chunks.map((c) => c.source));
+  const documents = (await loadDocuments(config.docsDir).catch(() => [])).filter((d) => indexed.has(d.source));
 
-  app.get("/api/health", (_req, res) => {
-    const files = new Set(store.chunks.map((c) => c.source));
-    res.json({ ok: true, files: files.size, chunks: store.size, retriever: config.retriever, chatModel: config.chatModel, embedModel: config.embedModel });
-  });
-
-  // SSE: sources, then tokens, then done
-  app.post("/api/chat", async (req: Request, res: Response) => {
-    const parsed = parseBody(req.body);
-    if (typeof parsed === "string") {
-      res.status(400).json({ error: parsed });
-      return;
-    }
-
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-    const send = (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
-
-    try {
-      for await (const event of rag.answer(parsed.question, parsed.history)) send(event);
-    } catch (err) {
-      console.error(err);
-      send({ type: "error", message: "The model request failed. Check the server logs." });
-    }
-    res.end();
+  const app = createApp(rag, {
+    documents,
+    info: {
+      files: indexed.size,
+      chunks: store.size,
+      retriever: config.retriever,
+      chatModel: config.chatModel,
+      embedModel: config.embedModel,
+      note: config.demoNote,
+    },
+    perMinute: config.rateLimitPerMinute,
+    perDay: config.rateLimitPerDay,
+    trustProxy: config.trustProxy,
   });
 
   app.listen(config.port, () => {

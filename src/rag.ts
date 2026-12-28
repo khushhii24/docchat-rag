@@ -12,7 +12,7 @@ export interface SourceRef {
   source: string;
   page?: number;
   score: number;
-  preview: string;
+  text: string; // the whole passage, so the page can highlight it
 }
 
 export type RagEvent =
@@ -64,12 +64,20 @@ export class RagPipeline {
     private options: RagOptions,
   ) {}
 
-  // prepend the last user turn so follow-ups like "what about interns?" still retrieve
+  // Search twice when there is a previous question: with it, so follow-ups like
+  // "what about interns?" work, and without it, so a new topic isn't drowned out by the old one.
   async retrieve(question: string, history: Turn[] = []): Promise<SearchHit[]> {
     const lastUser = [...history].reverse().find((t) => t.role === "user");
-    const searchText = lastUser ? `${lastUser.content}\n${question}` : question;
-    const hits = await this.retriever.retrieve(searchText, this.options.topK);
-    return passesRelevanceGate(hits, this.options.minScore) ? hits : [];
+    const searches = lastUser ? [`${lastUser.content}\n${question}`, question] : [question];
+    const results = await Promise.all(searches.map((s) => this.retriever.retrieve(s, this.options.topK)));
+    const relevant = results.filter((hits) => passesRelevanceGate(hits, this.options.minScore));
+
+    // take turns between the lists: best of each, then second best of each, without repeats
+    const merged = new Map<string, SearchHit>();
+    for (let i = 0; i < this.options.topK; i++) {
+      for (const hits of relevant) if (hits[i] && !merged.has(hits[i].chunk.id)) merged.set(hits[i].chunk.id, hits[i]);
+    }
+    return [...merged.values()].slice(0, this.options.topK);
   }
 
   async *answer(question: string, history: Turn[] = []): AsyncGenerator<RagEvent> {
@@ -83,7 +91,7 @@ export class RagPipeline {
         source: h.chunk.source,
         page: h.chunk.page,
         score: Number(h.score.toFixed(3)),
-        preview: h.chunk.text.slice(0, 220),
+        text: h.chunk.text,
       })),
     };
 

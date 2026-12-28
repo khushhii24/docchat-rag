@@ -74,6 +74,16 @@ describe("RagPipeline", () => {
     const hits = await rag.retrieve("and for refunds?", [{ role: "user", content: "Tell me about the pricing plan" }]);
     expect(hits[0].chunk.id).toBe("pricing");
   });
+
+  it("finds a new topic even after a question about something else", async () => {
+    const crowded = new VectorStore([
+      mk("a", "leave days"), mk("b", "leave days"), mk("c", "leave days"), mk("pricing", "The Pro plan"),
+    ]);
+    const rag = new RagPipeline(new DenseRetriever(crowded, embedder), new FakeLLM(), { topK: 2, minScore: 0.1 });
+    const hits = await rag.retrieve("What does the Pro plan include?", [{ role: "user", content: "How many leave days?" }]);
+    expect(hits).toHaveLength(2);
+    expect(hits.map((h) => h.chunk.id)).toContain("pricing");
+  });
 });
 
 describe("buildPrompt", () => {

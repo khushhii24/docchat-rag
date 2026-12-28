@@ -1,13 +1,18 @@
 // Prefer cutting at a paragraph, then sentence, then line, then space.
-export function chunkText(text: string, size: number, overlap: number): string[] {
-  if (size <= 0) throw new Error("size must be positive");
-  if (overlap < 0 || overlap >= size / 2) throw new Error("overlap must be between 0 and size/2");
-
-  const clean = text
+/** The whitespace clean-up done before chunking. The reader uses it too, so chunks can be found in the page. */
+export function cleanText(text: string): string {
+  return text
     .replace(/\r/g, "")
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+export function chunkText(text: string, size: number, overlap: number): string[] {
+  if (size <= 0) throw new Error("size must be positive");
+  if (overlap < 0 || overlap >= size / 2) throw new Error("overlap must be between 0 and size/2");
+
+  const clean = cleanText(text);
   if (!clean) return [];
   if (clean.length <= size) return [clean];
 

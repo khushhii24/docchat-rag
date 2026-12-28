@@ -2,7 +2,6 @@
   "name": "docchat-rag",
   "version": "1.0.0",
   "description": "Chat with your own PDFs and notes: a retrieval-augmented generation (RAG) chatbot with cited answers, built with TypeScript and Gemini.",
-  "main": "index.js",
   "scripts": {
     "test": "vitest run",
     "ingest": "tsx src/ingest.ts",

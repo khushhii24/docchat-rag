@@ -23,6 +23,10 @@ export const config = {
   minScore: num("MIN_SCORE", 0.45),
   hybridDenseWeight: num("HYBRID_DENSE_WEIGHT", 0.5),
   port: num("PORT", 3000),
+  rateLimitPerMinute: num("RATE_LIMIT_PER_MINUTE", 10),
+  rateLimitPerDay: num("RATE_LIMIT_PER_DAY", 200),
+  trustProxy: num("TRUST_PROXY", 0),
+  demoNote: process.env.DEMO_NOTE ?? "",
 };
 
 export function requireApiKey(): string {
