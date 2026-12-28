@@ -27,11 +27,13 @@ npm start              # http://localhost:3000
 
 Ingest: PDFs are read page by page (with [unpdf](https://github.com/unjs/unpdf)) so answers can cite page numbers. Text is cut into ~900-character chunks with 150 characters of overlap, preferring paragraph and sentence breaks. Chunks are embedded with `gemini-embedding-001` at 768 dimensions and saved to `storage/index.json`.
 
-Query: the question (plus the previous user turn, so short follow-ups work) goes to one of three retrievers, set with `RETRIEVER` in `.env`:
+Query: the question goes to one of three retrievers, set with `RETRIEVER` in `.env`:
 
 - `dense`: cosine similarity on the embeddings. This is the default.
 - `bm25`: keyword search, implemented in `src/bm25.ts`. Better for exact things like codes, names and numbers.
 - `hybrid`: both, merged with reciprocal rank fusion (k = 60).
+
+In a conversation it searches twice, with and without the previous question, and takes turns between the two result lists. The first search handles follow-ups like "what about interns?", the second handles a change of topic.
 
 If the best chunk's cosine score is under `MIN_SCORE` (0.45), the app replies "not found" without calling the model at all. Otherwise the top 4 chunks go into the prompt wrapped in `<source>` tags, with an instruction to treat them as data. That's a basic guard against prompt injection from document text.
 
@@ -151,7 +153,9 @@ Two of the three false refusals were the gate and the model agreeing the passage
 
 ## Settings
 
-All in `.env` (see `.env.example`): `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`, `EMBED_DIM`, `RETRIEVER`, `HYBRID_DENSE_WEIGHT`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SCORE`, `PORT`.
+All in `.env` (see `.env.example`): `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`, `EMBED_DIM`, `RETRIEVER`, `HYBRID_DENSE_WEIGHT`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SCORE`, `PORT`, `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_DAY`, `TRUST_PROXY`, `DEMO_NOTE`.
+
+The server allows 10 questions a minute per visitor and 200 a day in total, so a public demo can't burn through the API quota. The counts are kept in memory and reset when the server restarts. `render.yaml` has the settings for hosting it on Render: the index is built during the deploy, and the key is entered in Render's dashboard.
 
 ## Code layout
 
@@ -162,11 +166,13 @@ src/
   vectorStore.ts                      JSON-backed vector store, brute-force cosine search
   bm25.ts, retrieval.ts               keyword search, retrievers, rank fusion, relevance gate
   rag.ts                              prompt building and answer streaming
-  server.ts                           Express API (SSE) + static UI in public/
+  app.ts, rateLimit.ts                Express API (SSE), documents, question limits
+  server.ts                           loads the index and starts the app
   ingest.ts                           indexing CLI
   metrics.ts, evaluate.ts, eval.ts    metrics, bootstrap CIs, eval runner
   embedCache.ts                       on-disk embedding cache for eval
   answers.ts, answerEval.ts           answer-level eval: refusals, citation accuracy
+public/                               the page: chat on the left, highlighted source document on the right
 tests/                                Vitest, uses fake embedders so no key is needed
 ```
 
