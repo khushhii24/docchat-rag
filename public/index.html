@@ -16,7 +16,11 @@
 <section class="chat" aria-label="Chat">
   <header>
     <h1>DocChat</h1>
-    <button type="button" class="quiet" id="new-chat" hidden>New chat</button>
+    <div class="actions">
+      <button type="button" class="quiet" id="new-chat" hidden>New chat</button>
+      <button type="button" class="add" id="add" title="PDF, .md or .txt, up to 20 MB each" hidden>Add documents</button>
+      <input type="file" id="files" accept=".pdf,.md,.txt" multiple hidden>
+    </div>
   </header>
   <div class="scroll" id="scroll">
     <div class="intro" id="intro">
@@ -31,6 +35,7 @@
     </div>
     <div id="thread"></div>
   </div>
+  <div class="uploads" id="uploads" role="status" hidden></div>
   <form id="form">
     <label for="input" class="hidden-label">Your question</label>
     <textarea id="input" rows="1" placeholder="Ask about the documents" maxlength="2000" required></textarea>
@@ -45,6 +50,7 @@
   <nav class="stack" id="stack" aria-label="Other documents"></nav>
   <div class="desk" id="desk" tabindex="0" role="region" aria-label="Document text"></div>
 </section>
+<div class="drop" id="drop" hidden><p>Drop your documents here</p></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

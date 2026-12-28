@@ -59,7 +59,7 @@ export interface RagOptions {
 
 export class RagPipeline {
   constructor(
-    private retriever: Retriever,
+    private retriever: Pick<Retriever, "retrieve">,
     private llm: ChatModel,
     private options: RagOptions,
   ) {}

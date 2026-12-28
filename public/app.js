@@ -1,4 +1,4 @@
-import { closestSentence, dropOpener, parseAnswer, splitSentences } from "./text.js";
+import { closestSentence, dropOpener, paragraphStarts, parseAnswer, splitSentences } from "./text.js";
 
 const $ = (id) => document.getElementById(id);
 const thread = $("thread"), scroll = $("scroll"), input = $("input"), send = $("send");
@@ -40,6 +40,7 @@ async function openDocument(name, citation) {
 
   current = name;
   desk.replaceChildren(...doc.pages.map((page) => renderPage(page, doc.pages.length > 1, citation)));
+  if (doc.added && canAdd) desk.firstElementChild?.append(removeButton(name));
   if (!doc.pages.length) desk.append(el("div", "sheet", "This document could not be loaded."));
   if (same && lit >= 0) desk.children[lit].style.cssText = lamp;
   desk.scrollTop = same ? scrollTop : 0;
@@ -50,9 +51,9 @@ async function openDocument(name, citation) {
 
 /** Points the lamp at the marked sentence, or at the passage, or at the top of the document. */
 function light(scrollThere) {
-  const mark = desk.querySelector("mark");
   const used = [...desk.querySelectorAll(".used")];
-  const targets = mark ? [mark] : used;
+  const marks = [...desk.querySelectorAll("mark")]; // one per line when a sentence runs over several
+  const targets = marks.length ? marks : used;
   const sheet = targets[0]?.closest(".sheet") ?? desk.firstElementChild;
   if (!sheet?.clientWidth) return; // hidden on a phone until it is opened
   const paper = sheet.getBoundingClientRect();
@@ -113,7 +114,8 @@ function renderStack() {
 }
 
 function renderPage({ page, text }, showNumber, citation) {
-  const sheet = el("article", "sheet");
+  const wrapped = page !== undefined; // a PDF: line breaks are where the line was full, not where a thought ends
+  const sheet = el("article", wrapped ? "sheet wrapped" : "sheet");
   if (showNumber && page) sheet.append(el("p", "page", `Page ${page}`));
 
   let from = -1, to = -1, marked = null;
@@ -121,12 +123,14 @@ function renderPage({ page, text }, showNumber, citation) {
     from = text.indexOf(citation.text);
     if (from >= 0) {
       to = from + citation.text.length;
-      const sentences = splitSentences(text).filter((s) => s.start < to && s.end > from && !/^#/.test(s.text));
+      const sentences = splitSentences(text, wrapped).filter((s) => s.start < to && s.end > from && !/^#/.test(s.text));
       marked = sentences[closestSentence(citation.claim, sentences)] ?? null;
     }
   }
 
-  for (const match of text.matchAll(/[^\n]+/g)) {
+  const lines = [...text.matchAll(/[^\n]+/g)];
+  const starts = wrapped ? paragraphStarts(lines.map((m) => m[0])) : [];
+  for (const [i, match] of lines.entries()) {
     const line = match[0];
     const start = match.index, end = start + line.length;
     const prefix = line.match(/^(#+|[-*])\s+/)?.[0] ?? "";
@@ -141,7 +145,12 @@ function renderPage({ page, text }, showNumber, citation) {
       mark.append(...inline(line.slice(a, b)));
       block.append(...inline(line.slice(prefix.length, a)), mark, ...inline(line.slice(b)));
     } else block.append(...inline(line.slice(prefix.length)));
-    sheet.append(block);
+    if (!wrapped) { sheet.append(block); continue; }
+    // PDF lines flow together inside a paragraph
+    const flow = el("span", block.className);
+    flow.append(...block.childNodes, " ");
+    if (starts[i]) sheet.append(el("p"));
+    sheet.lastElementChild.append(flow);
   }
   return sheet;
 }
@@ -173,6 +182,102 @@ function closeReader() {
 }
 $("back").addEventListener("click", closeReader);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeReader(); });
+
+// ---- adding and removing ----
+
+const MAX_BYTES = 20 * 1024 * 1024;
+let canAdd = false;
+let adding = Promise.resolve(); // files are sent one after another
+
+async function loadList() {
+  const data = await (await fetch("/api/documents")).json();
+  canAdd = data.canAdd;
+  $("add").hidden = !canAdd;
+  const before = new Map(documents);
+  documents.clear();
+  for (const { source, ...rest } of data.documents) documents.set(source, { pages: before.get(source)?.pages, ...rest });
+  return data.documents;
+}
+
+function addFiles(files) {
+  const jobs = [...files].map((file) => {
+    const row = el("div", "upload");
+    const status = el("span", "", "Waiting");
+    row.append(el("b", "", file.name), status);
+    $("uploads").append(row);
+    return { file, row, status };
+  });
+  if (!jobs.length) return;
+  $("uploads").hidden = false;
+  adding = adding.then(() => sendAll(jobs));
+}
+
+async function sendAll(jobs) {
+  let last = null;
+  for (const { file, row, status } of jobs) {
+    row.scrollIntoView({ block: "nearest" });
+    status.textContent = "Reading…";
+    const slow = setTimeout(() => { status.textContent = "Still reading. Long files take a few minutes on Gemini's free plan."; }, 12_000);
+    try {
+      if (file.size > MAX_BYTES) throw new Error("This file is larger than 20 MB.");
+      const res = await fetch(`/api/documents/${encodeURIComponent(file.name)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      });
+      if (!res.ok) throw new Error((await res.json()).error);
+      documents.delete(file.name); // forget the old text if this replaced a file
+      status.textContent = "Added";
+      row.classList.add("added");
+      last = file.name;
+      setTimeout(() => dismiss(row), 5000);
+    } catch (err) {
+      status.textContent = err instanceof TypeError ? "This file couldn't be sent. Check that DocChat is running." : err.message;
+      row.classList.add("refused");
+      const close = el("button", "quiet", "Dismiss");
+      close.type = "button";
+      close.addEventListener("click", () => dismiss(row));
+      row.append(close);
+    } finally {
+      clearTimeout(slow);
+    }
+  }
+  await loadList().catch(() => {});
+  renderStack();
+  if (last) openDocument(last);
+}
+
+function dismiss(row) {
+  row.remove();
+  $("uploads").hidden = !$("uploads").children.length;
+}
+
+function removeButton(name) {
+  const button = el("button", "remove", "Remove");
+  button.type = "button";
+  button.addEventListener("click", async () => {
+    if (!button.classList.contains("sure")) {
+      button.classList.add("sure");
+      button.textContent = "Remove from DocChat?";
+      return;
+    }
+    const res = await fetch(`/api/documents/${encodeURIComponent(name)}`, { method: "DELETE" }).catch(() => null);
+    if (!res?.ok) { button.textContent = "Couldn't remove it. Try again?"; return; }
+    documents.delete(name);
+    const next = documents.keys().next().value;
+    if (next) openDocument(next);
+    else { current = null; desk.replaceChildren(); renderStack(); }
+  });
+  button.addEventListener("blur", () => { button.classList.remove("sure"); button.textContent = "Remove"; });
+  return button;
+}
+
+$("add").addEventListener("click", () => $("files").click());
+$("files").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
+const carriesFiles = (e) => canAdd && e.dataTransfer?.types.includes("Files");
+addEventListener("dragover", (e) => { if (carriesFiles(e)) { e.preventDefault(); $("drop").hidden = false; } });
+addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("drop").hidden = true; });
+addEventListener("drop", (e) => { $("drop").hidden = true; if (carriesFiles(e)) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
 
 // ---- chat ----
 
@@ -309,8 +414,7 @@ fetch("/api/health").then((r) => r.json()).then((h) => {
   if (h.note) { $("note").textContent = h.note; $("note").hidden = false; }
 }).catch(() => {});
 
-fetch("/api/documents").then((r) => r.json()).then(({ documents: list }) => {
-  for (const { source, title } of list) documents.set(source, { title });
+loadList().then((list) => {
   // these questions only make sense for the documents that come with the project
   $("samples").hidden = !documents.has("employee-handbook.md");
   if (list.length) openDocument(list[0].source);

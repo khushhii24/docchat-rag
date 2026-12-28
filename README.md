@@ -21,7 +21,11 @@ npm run ingest         # indexes everything in ./docs
 npm start              # http://localhost:3000
 ```
 
-`docs/` has two small sample files about a made-up company. Put your own PDFs, `.md` or `.txt` files there and run `npm run ingest` again. Only new or changed chunks get re-embedded, because each chunk is stored with a hash of its text.
+To ask about your own files, click **Add documents** or drag them onto the page, as many at once as you like (PDF, `.md` or `.txt`, up to 20 MB each). They are saved in `storage/uploads.json` on your computer, and their text is sent to the Gemini API to be embedded and to answer questions. Long PDFs can take a few minutes on the free tier because of its per-minute limits.
+
+Everyone who can open the site sees the added files, so `render.yaml` turns this off for the public demo (`ALLOW_UPLOADS=false`).
+
+`docs/` has two small sample files about a made-up company. You can also put files there and run `npm run ingest` again. Only new or changed chunks get re-embedded, because each chunk is stored with a hash of its text.
 
 ## How it works
 
@@ -153,7 +157,7 @@ Two of the three false refusals were the gate and the model agreeing the passage
 
 ## Settings
 
-All in `.env` (see `.env.example`): `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`, `EMBED_DIM`, `RETRIEVER`, `HYBRID_DENSE_WEIGHT`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SCORE`, `PORT`, `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_DAY`, `TRUST_PROXY`, `DEMO_NOTE`.
+All in `.env` (see `.env.example`): `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`, `EMBED_DIM`, `RETRIEVER`, `HYBRID_DENSE_WEIGHT`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SCORE`, `PORT`, `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_DAY`, `TRUST_PROXY`, `ALLOW_UPLOADS`, `DEMO_NOTE`.
 
 The server allows 10 questions a minute per visitor and 200 a day in total, so a public demo can't burn through the API quota. The counts are kept in memory and reset when the server restarts. `render.yaml` has the settings for hosting it on Render: the index is built during the deploy, and the key is entered in Render's dashboard.
 
@@ -165,6 +169,7 @@ src/
   gemini.ts                           embedding + streaming chat clients, retries on 429/5xx
   vectorStore.ts                      JSON-backed vector store, brute-force cosine search
   bm25.ts, retrieval.ts               keyword search, retrievers, rank fusion, relevance gate
+  library.ts                          documents added from the page, on top of the indexed ones
   rag.ts                              prompt building and answer streaming
   app.ts, rateLimit.ts                Express API (SSE), documents, question limits
   server.ts                           loads the index and starts the app

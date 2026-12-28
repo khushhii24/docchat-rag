@@ -12,13 +12,32 @@ export function words(text) {
   );
 }
 
-/** Sentences with their positions in the text. A line break also ends a sentence. */
-export function splitSentences(text) {
-  return [...text.matchAll(/\S.*?(?:[.!?](?=\s|$)|$)/gm)].map((m) => ({
+/**
+ * Sentences with their positions in the text. A line break also ends a sentence,
+ * except in wrapped text (PDFs), where only an empty line does.
+ */
+export function splitSentences(text, wrapped = false) {
+  // a full stop after "e.g." or "Fig." doesn't end a sentence
+  const stop = String.raw`(?<!\b(?:e\.g|i\.e|et al|cf|vs|etc|Fig|Figs|Eq|Sec|No|Dr|Mr|Mrs|Ms))[.!?](?=\s|$)`;
+  const sentence = wrapped ? new RegExp(`\\S[^]*?(?:${stop}|(?=\\n\\n)|$)`, "g") : new RegExp(`\\S.*?(?:${stop}|$)`, "gm");
+  return [...text.matchAll(sentence)].map((m) => ({
     text: m[0],
     start: m.index,
     end: m.index + m[0].length,
   }));
+}
+
+/**
+ * For each line of PDF text, whether it starts a new paragraph. PDFs only store lines,
+ * so this guesses: after a short line that ends a sentence, and around numbered headings.
+ */
+export function paragraphStarts(lines) {
+  const full = lines.map((l) => l.length).sort((a, b) => a - b)[Math.floor(lines.length * 0.75)] ?? 0;
+  const heading = (l) => /^(?:\d+(?:\.\d+)*\.?\s+\p{Lu}|Abstract$|References$)/u.test(l) && l.length < 60;
+  return lines.map((line, i) => {
+    if (i === 0 || heading(line) || heading(lines[i - 1])) return true;
+    return /[.!?:]$/.test(lines[i - 1]) && lines[i - 1].length < full * 0.8;
+  });
 }
 
 /**

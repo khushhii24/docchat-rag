@@ -16,6 +16,8 @@ export const config = {
   embedDim: num("EMBED_DIM", 768),
   docsDir: process.env.DOCS_DIR ?? "docs",
   indexPath: process.env.INDEX_PATH ?? "storage/index.json",
+  uploadsPath: process.env.UPLOADS_PATH ?? "storage/uploads.json",
+  allowUploads: process.env.ALLOW_UPLOADS !== "false",
   chunkSize: num("CHUNK_SIZE", 900),
   chunkOverlap: num("CHUNK_OVERLAP", 150),
   retriever: parseRetrieverName(process.env.RETRIEVER ?? "dense"),

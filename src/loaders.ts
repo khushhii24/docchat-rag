@@ -29,26 +29,33 @@ export function cleanPdfText(text: string): string {
   return text.replace(/(\p{L})-\n(\p{Ll})/gu, "$1$2");
 }
 
-export async function loadPdf(file: string, source: string): Promise<SourcePage[]> {
-  const pdf = await getDocumentProxy(new Uint8Array(await readFile(file)));
+async function parsePdf(source: string, bytes: Uint8Array): Promise<SourcePage[]> {
+  const pdf = await getDocumentProxy(new Uint8Array(bytes)); // a copy, pdf.js takes the buffer over
   const { text } = await extractText(pdf, { mergePages: false });
   return text
     .map((pageText, i) => ({ source, page: i + 1, text: cleanPdfText(pageText) }))
     .filter((p) => p.text.trim().length > 0);
 }
 
+export function isSupported(name: string): boolean {
+  const ext = path.extname(name).toLowerCase();
+  return ext === ".pdf" || TEXT_EXTENSIONS.has(ext);
+}
+
+/** Text of one supported file. Empty if there is no text in it, e.g. a scanned PDF. */
+export async function parseDocument(source: string, bytes: Uint8Array): Promise<SourcePage[]> {
+  if (path.extname(source).toLowerCase() === ".pdf") return parsePdf(source, bytes);
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe; // Notepad's "Unicode" files
+  const text = new TextDecoder(utf16 ? "utf-16le" : "utf-8").decode(bytes);
+  return text.trim() ? [{ source, text }] : [];
+}
+
 /** Reads every .pdf, .md and .txt file under `dir` (recursively). */
 export async function loadDocuments(dir: string): Promise<SourcePage[]> {
   const pages: SourcePage[] = [];
   for (const file of await listFiles(dir)) {
-    const ext = path.extname(file).toLowerCase();
     const source = path.relative(dir, file).split(path.sep).join("/");
-    if (ext === ".pdf") {
-      pages.push(...(await loadPdf(file, source)));
-    } else if (TEXT_EXTENSIONS.has(ext)) {
-      const text = await readFile(file, "utf8");
-      if (text.trim()) pages.push({ source, text });
-    }
+    if (isSupported(file)) pages.push(...(await parseDocument(source, await readFile(file))));
   }
   return pages;
 }

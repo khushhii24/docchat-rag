@@ -2,19 +2,20 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanText } from "./chunker.js";
-import type { SourcePage } from "./loaders.js";
+import { DocumentError, type DocumentLibrary } from "./library.js";
 import type { RagPipeline, Turn } from "./rag.js";
 import { RateLimiter } from "./rateLimit.js";
 
 const MAX_QUESTION_CHARS = 2000;
 const MAX_HISTORY = 8;
+const MAX_FILE = "20mb";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 export interface AppOptions {
-  info: Record<string, unknown>; // shown by /api/health
-  documents?: SourcePage[]; // shown next to the chat
+  info: () => Record<string, unknown>; // shown by /api/health
+  library?: DocumentLibrary; // shown next to the chat
+  allowUploads?: boolean; // files can be added from the page
   perMinute: number; // questions per visitor per minute, 0 = no limit
   perDay: number; // questions per day for everyone together, 0 = no limit
   trustProxy?: number; // proxies in front of the app, needed to see the visitor's real IP
@@ -39,15 +40,9 @@ export function parseBody(body: unknown): { question: string; history: Turn[] } 
 }
 
 export function createApp(rag: Pick<RagPipeline, "answer">, options: AppOptions) {
+  const { library, allowUploads = false } = options;
   const perVisitor = new RateLimiter(options.perMinute, MINUTE);
   const everyone = new RateLimiter(options.perDay, DAY);
-
-  const documents = new Map<string, { page?: number; text: string }[]>();
-  for (const { source, page, text } of options.documents ?? []) {
-    const pages = documents.get(source) ?? [];
-    pages.push({ page, text: cleanText(text) });
-    documents.set(source, pages);
-  }
 
   const app = express();
   app.set("trust proxy", options.trustProxy ?? 0);
@@ -55,26 +50,37 @@ export function createApp(rag: Pick<RagPipeline, "answer">, options: AppOptions)
   app.use(express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public")));
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, ...options.info });
+    res.json({ ok: true, ...options.info() });
   });
 
   app.get("/api/documents", (_req, res) => {
-    const list = [...documents].map(([source, pages]) => ({
-      source,
-      title: pages[0].text.match(/^# (.+)/)?.[1] ?? path.basename(source), // markdown title if there is one
-    }));
-    res.json({ documents: list });
+    res.json({ documents: library?.list() ?? [], canAdd: allowUploads });
   });
 
-  // looked up by name in the map, so a request can't reach other files on the disk
+  // looked up by name in the library, so a request can't reach other files on the disk
   app.get("/api/documents/:source", (req, res) => {
-    const pages = documents.get(req.params.source);
+    const pages = library?.pages(req.params.source);
     if (!pages) {
       res.status(404).json({ error: "No such document." });
       return;
     }
     res.json({ source: req.params.source, pages });
   });
+
+  if (library && allowUploads) {
+    // One file per request, sent as the raw body. Browsers don't let other websites send
+    // PUT or DELETE here without permission, so only this page can change the library.
+    app.put("/api/documents/:source", express.raw({ type: () => true, limit: MAX_FILE }), async (req, res) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new DocumentError(422, "This file is empty.");
+      await library.add(req.params.source, req.body);
+      res.status(201).json({ ok: true });
+    });
+
+    app.delete("/api/documents/:source", async (req, res) => {
+      if (await library.remove(req.params.source)) res.json({ ok: true });
+      else res.status(404).json({ error: "No such document." });
+    });
+  }
 
   // SSE: sources, then tokens, then done
   app.post("/api/chat", async (req: Request, res: Response) => {
@@ -121,12 +127,16 @@ export function createApp(rag: Pick<RagPipeline, "answer">, options: AppOptions)
     res.end();
   });
 
-  // without this Express answers bad JSON with an HTML error page
-  app.use((err: { status?: number }, _req: Request, res: Response, next: NextFunction) => {
+  // without this Express answers errors with an HTML page
+  app.use((err: { status?: number; type?: string }, req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) return next(err);
-    const status = err.status ?? 500;
-    if (status >= 500) console.error(err);
-    res.status(status).json({ error: status === 413 ? "Request is too large." : status < 500 ? "Request body must be valid JSON." : "Something went wrong." });
+    const fail = (status: number, error: string) => res.status(status).json({ error });
+    if (err instanceof DocumentError) return fail(err.status, err.message);
+    if (err.type === "entity.too.large") return fail(413, req.method === "PUT" ? "This file is larger than 20 MB." : "Request is too large.");
+    if (err.type === "entity.parse.failed") return fail(400, "Request body must be valid JSON.");
+    console.error(err);
+    if (err.status === 429) return fail(503, "The AI model is out of free quota for now. Try again later.");
+    fail(500, "Something went wrong. Please try again.");
   });
 
   return app;

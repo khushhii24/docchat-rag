@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS file served to the browser
-import { closestSentence, dropOpener, parseAnswer, splitSentences } from "../public/text.js";
+import { closestSentence, dropOpener, paragraphStarts, parseAnswer, splitSentences } from "../public/text.js";
 
 const DOC = "Full-time employees get 24 days of paid leave per calendar year. Leave builds up at 2 days per month.\nInterns get 1 day of paid leave for each full month.";
 
@@ -10,8 +10,24 @@ describe("splitSentences", () => {
     expect(sentences).toHaveLength(3);
     for (const s of sentences) expect(DOC.slice(s.start, s.end)).toBe(s.text);
   });
+  it("joins the lines of a wrapped PDF sentence", () => {
+    const pdf = "We train on two\ndatasets. Results\nare below.\n\nTable 1";
+    expect(splitSentences(pdf, true).map((s: { text: string }) => s.text)).toEqual([
+      "We train on two\ndatasets.", "Results\nare below.", "Table 1",
+    ]);
+  });
+  it("doesn't stop at abbreviations", () => {
+    expect(splitSentences("We use a model (e.g. BERT) as shown in Fig. 2 by Lee et al. in 2020. It works.")).toHaveLength(2);
+  });
   it("doesn't split inside an email address", () => {
     expect(splitSentences("Write to help@brightline.example today.")).toHaveLength(1);
+  });
+});
+
+describe("paragraphStarts", () => {
+  it("joins full lines and breaks after a short last line or a heading", () => {
+    const lines = ["1 Introduction", "This is a line that fills the whole column", "and this one carries on until it ends here", "early.", "A new paragraph begins on this line of text"];
+    expect(paragraphStarts(lines)).toEqual([true, true, false, false, true]);
   });
 });
 

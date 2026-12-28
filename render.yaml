@@ -14,5 +14,8 @@ services:
         value: "22"
       - key: TRUST_PROXY
         value: "1"
+      # added files would be visible to every visitor, so the public demo has none
+      - key: ALLOW_UPLOADS
+        value: "false"
       - key: DEMO_NOTE
         value: "Demo with two sample documents about a made-up company. Please don't type anything private."
