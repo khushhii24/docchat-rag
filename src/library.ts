@@ -6,6 +6,7 @@ import { cleanText } from "./chunker.js";
 import { buildChunks } from "./corpus.js";
 import type { Embedder } from "./gemini.js";
 import { isSupported, parseDocument, type SourcePage } from "./loaders.js";
+import type { Searchable } from "./rag.js";
 import type { Retriever } from "./retrieval.js";
 import { VectorStore, type Chunk, type SearchHit } from "./vectorStore.js";
 
@@ -34,10 +35,11 @@ export interface LibraryOptions {
   createRetriever: (store: VectorStore) => Retriever;
 }
 
-export class DocumentLibrary implements Pick<Retriever, "retrieve"> {
+export class DocumentLibrary implements Searchable {
   private samplePages = new Map<string, SourcePage[]>();
   private added = new Map<string, StoredDocument>();
   private retriever: Retriever;
+  private store: VectorStore; // samples and added documents together
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -49,6 +51,7 @@ export class DocumentLibrary implements Pick<Retriever, "retrieve"> {
     for (const page of pages) {
       this.samplePages.set(page.source, [...(this.samplePages.get(page.source) ?? []), tidy(page)]);
     }
+    this.store = samples;
     this.retriever = options.createRetriever(samples);
   }
 
@@ -90,8 +93,12 @@ export class DocumentLibrary implements Pick<Retriever, "retrieve"> {
     return pages?.map(({ page, text }) => ({ page, text }));
   }
 
-  retrieve(query: string, k: number): Promise<SearchHit[]> {
-    return this.retriever.retrieve(query, k);
+  retrieve(query: string, k: number, only?: string[]): Promise<SearchHit[]> {
+    if (!only) return this.retriever.retrieve(query, k);
+    const wanted = new Set(only);
+    const chunks = this.store.chunks.filter((c) => wanted.has(c.source));
+    if (chunks.length === this.store.size) return this.retriever.retrieve(query, k);
+    return this.options.createRetriever(new VectorStore(chunks, this.store.embedModel)).retrieve(query, k);
   }
 
   /** Reads, splits and embeds a file, then makes it searchable. The same name replaces the old version. */
@@ -137,7 +144,8 @@ export class DocumentLibrary implements Pick<Retriever, "retrieve"> {
 
   private refresh() {
     const chunks = [...this.samples.chunks, ...[...this.added.values()].flatMap((d) => d.chunks)];
-    this.retriever = this.options.createRetriever(new VectorStore(chunks, this.embedder.model));
+    this.store = new VectorStore(chunks, this.embedder.model);
+    this.retriever = this.options.createRetriever(this.store);
   }
 
   // write a copy first, so a crash halfway can't leave a broken file

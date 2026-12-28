@@ -34,6 +34,15 @@ describe("DocumentLibrary", () => {
     expect(library.list().map((d) => [d.source, d.added])).toEqual([["flat.txt", true], ["sample.md", false]]);
   });
 
+  it("searches only the chosen documents", async () => {
+    const library = open();
+    await library.add("flat.txt", bytes("The rent is due on the 5th."));
+    const from = async (only: string[]) => (await library.retrieve("How much leave?", 5, only)).map((h) => h.chunk.source);
+    expect(await from(["flat.txt"])).toEqual(["flat.txt"]);
+    expect(await from(["flat.txt", "sample.md"])).toEqual(["sample.md", "flat.txt"]);
+    expect(await from(["gone.txt"])).toEqual([]);
+  });
+
   it("keeps added files after a restart without embedding them again", async () => {
     const file = tempFile();
     await open(file).add("flat.txt", bytes("The rent is due on the 5th."));

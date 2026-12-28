@@ -17,8 +17,13 @@
   <header>
     <h1>DocChat</h1>
     <div class="actions">
-      <button type="button" class="quiet" id="new-chat" hidden>New chat</button>
-      <button type="button" class="add" id="add" title="PDF, .md or .txt, up to 20 MB each" hidden>Add documents</button>
+      <button type="button" class="quiet" id="new-chat" title="Clears the conversation and keeps its documents" hidden>New chat</button>
+      <button type="button" class="add" id="add" aria-expanded="false" aria-controls="add-menu" hidden>Add documents</button>
+      <div class="add-menu" id="add-menu" hidden>
+        <button type="button" data-mode="here"><b>Add to this chat</b><span>Carry on, with more documents to answer from.</span></button>
+        <button type="button" data-mode="new"><b>Start a new chat</b><span>A clean page that answers only from the files you pick.</span></button>
+        <p>PDF, .md or .txt, up to 20 MB each. Pick as many as you like.</p>
+      </div>
       <input type="file" id="files" accept=".pdf,.md,.txt" multiple hidden>
     </div>
   </header>
@@ -50,7 +55,10 @@
   <nav class="stack" id="stack" aria-label="Other documents"></nav>
   <div class="desk" id="desk" tabindex="0" role="region" aria-label="Document text"></div>
 </section>
-<div class="drop" id="drop" hidden><p>Drop your documents here</p></div>
+<div class="drop" id="drop" hidden>
+  <div data-mode="here"><p>Add to this chat</p></div>
+  <div data-mode="new"><p>Start a new chat</p></div>
+</div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 import type { ChatModel } from "./gemini.js";
-import { passesRelevanceGate, type Retriever } from "./retrieval.js";
+import { passesRelevanceGate } from "./retrieval.js";
 import type { SearchHit } from "./vectorStore.js";
 
 export interface Turn {
@@ -57,19 +57,24 @@ export interface RagOptions {
   historyTurns?: number;
 }
 
+/** Anything that can be searched. `only` limits the search to these documents. */
+export interface Searchable {
+  retrieve(query: string, k: number, only?: string[]): Promise<SearchHit[]>;
+}
+
 export class RagPipeline {
   constructor(
-    private retriever: Pick<Retriever, "retrieve">,
+    private retriever: Searchable,
     private llm: ChatModel,
     private options: RagOptions,
   ) {}
 
   // Search twice when there is a previous question: with it, so follow-ups like
   // "what about interns?" work, and without it, so a new topic isn't drowned out by the old one.
-  async retrieve(question: string, history: Turn[] = []): Promise<SearchHit[]> {
+  async retrieve(question: string, history: Turn[] = [], only?: string[]): Promise<SearchHit[]> {
     const lastUser = [...history].reverse().find((t) => t.role === "user");
     const searches = lastUser ? [`${lastUser.content}\n${question}`, question] : [question];
-    const results = await Promise.all(searches.map((s) => this.retriever.retrieve(s, this.options.topK)));
+    const results = await Promise.all(searches.map((s) => this.retriever.retrieve(s, this.options.topK, only)));
     const relevant = results.filter((hits) => passesRelevanceGate(hits, this.options.minScore));
 
     // take turns between the lists: best of each, then second best of each, without repeats
@@ -80,9 +85,9 @@ export class RagPipeline {
     return [...merged.values()].slice(0, this.options.topK);
   }
 
-  async *answer(question: string, history: Turn[] = []): AsyncGenerator<RagEvent> {
+  async *answer(question: string, history: Turn[] = [], only?: string[]): AsyncGenerator<RagEvent> {
     const recent = history.slice(-(this.options.historyTurns ?? 4));
-    const hits = await this.retrieve(question, recent);
+    const hits = await this.retrieve(question, recent, only);
 
     yield {
       type: "sources",

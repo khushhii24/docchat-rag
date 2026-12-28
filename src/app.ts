@@ -21,12 +21,15 @@ export interface AppOptions {
   trustProxy?: number; // proxies in front of the app, needed to see the visitor's real IP
 }
 
-export function parseBody(body: unknown): { question: string; history: Turn[] } | string {
+export function parseBody(body: unknown): { question: string; history: Turn[]; documents?: string[] } | string {
   if (typeof body !== "object" || body === null) return "Request body must be JSON.";
-  const { question, history = [] } = body as { question?: unknown; history?: unknown };
+  const { question, history = [], documents } = body as Record<string, unknown>;
   if (typeof question !== "string" || !question.trim()) return "question must be a non-empty string.";
   if (question.length > MAX_QUESTION_CHARS) return `question must be at most ${MAX_QUESTION_CHARS} characters.`;
   if (!Array.isArray(history)) return "history must be an array.";
+  if (documents !== undefined && !(Array.isArray(documents) && documents.every((d): d is string => typeof d === "string"))) {
+    return "documents must be a list of names.";
+  }
   const turns = history
     .filter(
       (t): t is Turn =>
@@ -36,7 +39,7 @@ export function parseBody(body: unknown): { question: string; history: Turn[] } 
     )
     .slice(-MAX_HISTORY)
     .map((t) => ({ role: t.role, content: t.content.slice(0, MAX_QUESTION_CHARS) }));
-  return { question: question.trim(), history: turns };
+  return { question: question.trim(), history: turns, documents };
 }
 
 export function createApp(rag: Pick<RagPipeline, "answer">, options: AppOptions) {
@@ -110,7 +113,7 @@ export function createApp(rag: Pick<RagPipeline, "answer">, options: AppOptions)
     const send = (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
 
     try {
-      for await (const event of rag.answer(parsed.question, parsed.history)) {
+      for await (const event of rag.answer(parsed.question, parsed.history, parsed.documents)) {
         if (res.destroyed) return; // visitor closed the page, stop paying for tokens
         send(event);
       }

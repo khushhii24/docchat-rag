@@ -34,7 +34,7 @@ const makeLibrary = (pages: SourcePage[] = []) => {
 };
 
 // starts the real app on a free port with a fake RAG pipeline
-async function start(answer: () => AsyncGenerator<RagEvent> = goodAnswer, options: Partial<AppOptions> = {}) {
+async function start(answer: (...args: unknown[]) => AsyncGenerator<RagEvent> = goodAnswer, options: Partial<AppOptions> = {}) {
   const spy = vi.fn(answer);
   const app = createApp({ answer: spy }, { info: () => ({ files: 2 }), perMinute: 0, perDay: 0, ...options });
   server = await new Promise<Server>((resolve) => {
@@ -59,6 +59,12 @@ describe("server", () => {
     const text = await res.text();
     expect(text).toContain("24 days [1].");
     expect(text).toContain('"type":"done"');
+  });
+
+  it("passes on which documents to search", async () => {
+    const { ask, spy } = await start();
+    await ask({ question: "hi", documents: ["a.txt"] });
+    expect(spy).toHaveBeenCalledWith("hi", [], ["a.txt"]);
   });
 
   it("reports health", async () => {
@@ -116,6 +122,7 @@ describe("server", () => {
     ["an empty question", { question: "   " }],
     ["a question that is too long", { question: "a".repeat(2001) }],
     ["history that isn't a list", { question: "hi", history: "x" }],
+    ["documents that aren't names", { question: "hi", documents: [1] }],
     ["broken JSON", "{not json"],
   ])("rejects %s without calling the model", async (_name, body) => {
     const { ask, spy } = await start();
