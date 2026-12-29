@@ -4,6 +4,7 @@ import { createGemini, GeminiChat, GeminiEmbedder } from "./gemini.js";
 import { DocumentLibrary } from "./library.js";
 import { loadDocuments } from "./loaders.js";
 import { RagPipeline } from "./rag.js";
+import { Reranker } from "./rerank.js";
 import { createRetriever } from "./retrieval.js";
 import { VectorStore } from "./vectorStore.js";
 
@@ -38,7 +39,12 @@ async function main() {
   const rag = new RagPipeline(
     library,
     new GeminiChat(ai, config.chatModel, CHAT_ATTEMPTS),
-    { topK: config.topK, minScore: config.minScore },
+    {
+      topK: config.topK,
+      minScore: config.minScore,
+      // one attempt only: if it fails, the normal search order is good enough
+      reranker: config.rerank ? new Reranker(new GeminiChat(ai, config.chatModel, 1, 0), config.rerankCandidates) : undefined,
+    },
   );
 
   const app = createApp(rag, {

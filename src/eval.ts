@@ -1,13 +1,15 @@
-// npm run eval [-- --docs corpus/papers --questions eval/papers-questions.json] [--split dev|test] [--retrievers bm25] [--dense-weights 0.5,0.7] [--chunks 400:80,900:150] [--gate eval/baseline.json] [--save-baseline]
+// npm run eval [-- --docs corpus/papers --questions eval/papers-questions.json] [--split dev|test] [--retrievers bm25] [--dense-weights 0.5,0.7] [--chunks 400:80,900:150] [--rerank 20] [--gate eval/baseline.json] [--save-baseline]
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { CachedChat } from "./chatCache.js";
 import { config } from "./config.js";
 import { buildChunks } from "./corpus.js";
 import { CachedEmbedder } from "./embedCache.js";
 import { evaluateRun, findRegressions, questionSplit, renderReport, type EvalCase, type RunResult, type RunSetup } from "./evaluate.js";
-import { createGemini, GeminiEmbedder, type Embedder } from "./gemini.js";
+import { createGemini, GeminiChat, GeminiEmbedder, type Embedder } from "./gemini.js";
 import { loadDocuments } from "./loaders.js";
+import { Reranker } from "./rerank.js";
 import { createRetriever, parseRetrieverName } from "./retrieval.js";
 import { VectorStore } from "./vectorStore.js";
 
@@ -20,6 +22,7 @@ const { values: args } = parseArgs({
     retrievers: { type: "string" },
     chunks: { type: "string" },
     k: { type: "string" },
+    rerank: { type: "string" }, // candidates for the reranker; runs every retriever with and without it
     out: { type: "string", default: "eval/results" },
     gate: { type: "string" },
     "save-baseline": { type: "boolean", default: false },
@@ -71,6 +74,15 @@ async function main() {
     embedder = await CachedEmbedder.open(gemini, "storage/embed-cache.json", `dim${config.embedDim}`);
   }
 
+  const candidates = args.rerank ? Number(args.rerank) : 0;
+  if (args.rerank && !(candidates > 0)) throw new Error("--rerank must be a number of candidates, e.g. 20");
+  if (candidates && !config.apiKey) throw new Error("--rerank needs GEMINI_API_KEY in .env");
+  const chat = candidates
+    ? await CachedChat.open(new GeminiChat(createGemini(config.apiKey), config.chatModel, 6, 0), "storage/rerank-cache.json", config.chatModel)
+    : undefined;
+  // no real time limit here: a skipped rerank would quietly count as a result
+  const reranker = chat && new Reranker(chat, candidates, 10 * 60_000);
+
   const docsDir = args.docs ?? config.docsDir;
   const pages = await loadDocuments(docsDir);
   if (pages.length === 0) throw new Error(`No documents found in ./${docsDir}`);
@@ -89,10 +101,14 @@ async function main() {
         ? denseWeights.map((w) => ({ name, label: `hybrid-w${w}`, denseWeight: w }))
         : [{ name, label: undefined as string | undefined, denseWeight: denseWeights[0] }],
     );
-    for (const { name, label, denseWeight } of variants) {
+    const setups = variants.flatMap((v) => [
+      { ...v, reranker: undefined },
+      ...(reranker ? [{ ...v, label: `${v.label ?? v.name}+rerank${candidates}`, reranker }] : []),
+    ]);
+    for (const { name, label, denseWeight, reranker } of setups) {
       const setup: RunSetup = { chunkSize: size, chunkOverlap: overlap, retriever: name, label };
       const retriever = createRetriever(name, store, embedder!, { denseWeight });
-      const run = await evaluateRun(setup, store.chunks, retriever, cases, k, config.minScore);
+      const run = await evaluateRun(setup, store.chunks, retriever, cases, k, config.minScore, reranker);
       runs.push(run);
       const m = run.metrics;
       console.log(
@@ -102,6 +118,8 @@ async function main() {
     }
   }
   await embedder?.save();
+  await chat?.save();
+  if (chat) console.log(`Rerank cache: ${chat.calls} new model calls`);
   if (embedder) console.log(`Embedding cache: ${embedder.hits} reused, ${embedder.misses} new`);
 
   const report = renderReport(runs, { questionsFile: args.questions!, embedModel: needsEmbeddings ? config.embedModel : "none (BM25 only)", minScore: config.minScore });

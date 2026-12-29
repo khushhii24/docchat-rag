@@ -10,6 +10,7 @@ import {
   type MetricName,
   type QuestionScores,
 } from "./metrics.js";
+import type { Reranker } from "./rerank.js";
 import { passesRelevanceGate, type Retriever, type RetrieverName } from "./retrieval.js";
 import type { Chunk } from "./vectorStore.js";
 
@@ -78,13 +79,15 @@ export async function evaluateRun(
   cases: EvalCase[],
   k: number,
   minScore: number,
+  reranker?: Reranker,
 ): Promise<RunResult> {
   const questions: QuestionResult[] = [];
   const unreachable: string[] = [];
 
   for (const c of cases) {
-    const hits = await retriever.retrieve(c.question, k);
-    const refused = !passesRelevanceGate(hits, minScore);
+    const found = await retriever.retrieve(c.question, reranker ? Math.max(reranker.candidates, k) : k);
+    const refused = !passesRelevanceGate(found, minScore); // checked before reranking, as the app does
+    const hits = reranker ? await reranker.rerank(c.question, found, k) : found;
     const answerable = isAnswerable(c);
     const result: QuestionResult = {
       id: c.id,

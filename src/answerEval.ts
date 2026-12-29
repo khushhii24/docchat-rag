@@ -1,4 +1,4 @@
-// npm run eval:answers [-- --questions eval/papers-questions.json --docs corpus/papers --chunks 1500:200 --split test --min-score 0.72]
+// npm run eval:answers [-- --questions eval/papers-questions.json --docs corpus/papers --chunks 1500:200 --split test --min-score 0.72 --rerank 20]
 // Asks the chat model every question (even ones the relevance gate would block) and scores the replies:
 // does it refuse when the papers can't answer, and does it cite a source that really holds the answer?
 // Replies are cached in storage/answer-cache.json so a rerun or a quota stop costs nothing extra.
@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { scoreAnswers, type AnswerRecord, type AnswerMetrics } from "./answers.js";
+import { CachedChat } from "./chatCache.js";
 import { config, requireApiKey } from "./config.js";
 import { buildChunks } from "./corpus.js";
 import { CachedEmbedder } from "./embedCache.js";
@@ -15,6 +16,7 @@ import { createGemini, GeminiChat, GeminiEmbedder } from "./gemini.js";
 import { loadDocuments } from "./loaders.js";
 import type { Estimate } from "./metrics.js";
 import { buildPrompt, SYSTEM_PROMPT } from "./rag.js";
+import { Reranker } from "./rerank.js";
 import { createRetriever, passesRelevanceGate } from "./retrieval.js";
 import { VectorStore } from "./vectorStore.js";
 
@@ -25,6 +27,7 @@ const { values: args } = parseArgs({
     chunks: { type: "string", default: "1500:200" },
     split: { type: "string" },
     "min-score": { type: "string" },
+    rerank: { type: "string" }, // candidates for the reranker
     "unanswerable-only": { type: "boolean", default: false },
     cache: { type: "string", default: "storage/answer-cache.json" },
     out: { type: "string", default: "eval/results/answers" },
@@ -77,13 +80,18 @@ async function main() {
   const retriever = createRetriever("dense", store, embedder);
   const chat = new GeminiChat(ai, config.chatModel);
 
+  const candidates = args.rerank ? Number(args.rerank) : 0;
+  const rerankChat = await CachedChat.open(new GeminiChat(ai, config.chatModel, 6, 0), "storage/rerank-cache.json", config.chatModel);
+  const reranker = candidates ? new Reranker(rerankChat, candidates, 10 * 60_000) : undefined;
+
   const cache: Record<string, string> = existsSync(args.cache!) ? JSON.parse(await readFile(args.cache!, "utf8")) : {};
   const records: AnswerRecord[] = [];
   let calls = 0;
 
   for (const [i, c] of cases.entries()) {
-    const hits = await retriever.retrieve(c.question, config.topK);
-    const key = `${config.chatModel}|${size}:${overlap}|${c.id}`;
+    const found = await retriever.retrieve(c.question, reranker ? candidates : config.topK);
+    const hits = reranker ? await reranker.rerank(c.question, found, config.topK) : found;
+    const key = `${config.chatModel}|${size}:${overlap}|${reranker ? `rerank${candidates}|` : ""}${c.id}`;
     if (cache[key] === undefined) {
       let text = "";
       for await (const t of chat.stream(SYSTEM_PROMPT, buildPrompt(c.question, hits))) text += t;
@@ -95,18 +103,19 @@ async function main() {
     records.push({
       id: c.id,
       answerable: isAnswerable(c),
-      gatePassed: passesRelevanceGate(hits, minScore),
+      gatePassed: passesRelevanceGate(found, minScore),
       answer: cache[key],
       sources: hits.map((h) => h.chunk),
     });
   }
   await mkdir(path.dirname(args.cache!), { recursive: true });
   await writeFile(args.cache!, JSON.stringify(cache, null, 1));
+  if (reranker) await rerankChat.save();
   console.log(`\n${calls} new model calls, ${cases.length - calls} from cache`);
 
   const byId = new Map(cases.map((c) => [c.id, c]));
   const metrics = scoreAnswers(records, cases);
-  const note = `${size}-char chunks, dense retrieval, top ${config.topK}${args.split ? `, ${args.split} split` : ""}`;
+  const note = `${size}-char chunks, dense retrieval${reranker ? ` + rerank of ${candidates}` : ""}, top ${config.topK}${args.split ? `, ${args.split} split` : ""}`;
   const report = render(metrics, minScore, config.chatModel, note);
   await mkdir(args.out!, { recursive: true });
   await writeFile(path.join(args.out!, "latest.md"), report);

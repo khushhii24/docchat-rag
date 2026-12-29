@@ -1,4 +1,5 @@
 import type { ChatModel } from "./gemini.js";
+import type { Reranker } from "./rerank.js";
 import { passesRelevanceGate } from "./retrieval.js";
 import type { SearchHit } from "./vectorStore.js";
 
@@ -55,6 +56,7 @@ export interface RagOptions {
   topK: number;
   minScore: number;
   historyTurns?: number;
+  reranker?: Reranker; // reads more candidates and picks the best topK
 }
 
 /** Anything that can be searched. `only` limits the search to these documents. */
@@ -74,15 +76,20 @@ export class RagPipeline {
   async retrieve(question: string, history: Turn[] = [], only?: string[]): Promise<SearchHit[]> {
     const lastUser = [...history].reverse().find((t) => t.role === "user");
     const searches = lastUser ? [`${lastUser.content}\n${question}`, question] : [question];
-    const results = await Promise.all(searches.map((s) => this.retriever.retrieve(s, this.options.topK, only)));
+    const { topK, reranker } = this.options;
+    const wanted = reranker ? Math.max(reranker.candidates, topK) : topK;
+    const results = await Promise.all(searches.map((s) => this.retriever.retrieve(s, wanted, only)));
     const relevant = results.filter((hits) => passesRelevanceGate(hits, this.options.minScore));
 
     // take turns between the lists: best of each, then second best of each, without repeats
     const merged = new Map<string, SearchHit>();
-    for (let i = 0; i < this.options.topK; i++) {
+    for (let i = 0; i < wanted; i++) {
       for (const hits of relevant) if (hits[i] && !merged.has(hits[i].chunk.id)) merged.set(hits[i].chunk.id, hits[i]);
     }
-    return [...merged.values()].slice(0, this.options.topK);
+    const hits = [...merged.values()].slice(0, wanted);
+    if (!reranker) return hits;
+    const asked = lastUser ? `${question}\n(The previous question was: ${lastUser.content})` : question;
+    return reranker.rerank(asked, hits, topK);
   }
 
   async *answer(question: string, history: Turn[] = [], only?: string[]): AsyncGenerator<RagEvent> {

@@ -41,6 +41,8 @@ Query: the question goes to one of three retrievers, set with `RETRIEVER` in `.e
 - `bm25`: keyword search, implemented in `src/bm25.ts`. Better for exact things like codes, names and numbers.
 - `hybrid`: both, merged with reciprocal rank fusion (k = 60).
 
+With `RERANK=true`, search returns 20 passages instead of 4 and the chat model picks the best 4 before answering (`src/rerank.ts`). If that call fails, takes over 8 seconds or replies with nonsense, the normal search order is used.
+
 In a conversation it searches twice, with and without the previous question, and takes turns between the two result lists. The first search handles follow-ups like "what about interns?", the second handles a change of topic.
 
 If the best chunk's cosine score is under `MIN_SCORE` (0.45), the app replies "not found" without calling the model at all. Otherwise the top 4 chunks go into the prompt wrapped in `<source>` tags, with an instruction to treat them as data. That's a basic guard against prompt injection from document text.
@@ -159,9 +161,32 @@ So citations are accurate when retrieval does its job; nearly all the missing ci
 
 Two of the three false refusals were the gate and the model agreeing the passages didn't help, which is what should happen when retrieval misses. The third (Self-RAG's training hyperparameters) had the right paper retrieved but not the table, so the model was being honest.
 
+### Reranking
+
+On the 88 answerable questions, dense search puts the right passage in the top 4 for 63 and in the top 20 for 79. So most misses are ranking mistakes, which a second look can fix. The reranker shows the chat model 20 passages next to the question and keeps the 4 it picks. The settings were fixed on the dev half before the test half was run.
+
+| 1500-character chunks | Dense | Dense + rerank | Difference (95% CI) |
+|---|---|---|---|
+| Dev recall@4 (48 questions) | 0.77 | 0.94 | +0.17 [+0.06, +0.27] |
+| **Test recall@4 (40 questions)** | 0.65 | **0.80** | +0.15 [+0.05, +0.25] |
+| Test, right passage ranked first | 0.40 | 0.65 | |
+| Test MRR | 0.50 | 0.72 | +0.22 [+0.11, +0.34] |
+
+On the same test questions, answers citing a source that holds the answer went from 68% [51, 81] to 81% [68, 92]. Refusals didn't change: 12 of 12 unanswerable questions refused, 3 of 40 answerable ones wrongly refused.
+
+What it doesn't fix:
+
+- 6 of the 40 test questions have the right passage outside the top 20, so the reranker never sees it.
+- The "100 tokens" mistake about DPR is still there, because that passage is still missed.
+- It adds a second model call per question: typically 1 to 2 seconds (3.9 at worst in 8 timed calls), and it uses the free quota faster. That's why it is off by default.
+
+```bash
+npm run eval -- --docs corpus/papers --questions eval/papers-questions.json --chunks 1500:200 --retrievers dense --split test --rerank 20
+```
+
 ## Settings
 
-All in `.env` (see `.env.example`): `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`, `EMBED_DIM`, `RETRIEVER`, `HYBRID_DENSE_WEIGHT`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SCORE`, `PORT`, `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_DAY`, `TRUST_PROXY`, `ALLOW_UPLOADS`, `DEMO_NOTE`.
+All in `.env` (see `.env.example`): `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`, `EMBED_DIM`, `RETRIEVER`, `HYBRID_DENSE_WEIGHT`, `RERANK`, `RERANK_CANDIDATES`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SCORE`, `PORT`, `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_DAY`, `TRUST_PROXY`, `ALLOW_UPLOADS`, `DEMO_NOTE`.
 
 The server allows 10 questions a minute per visitor and 200 a day in total, so a public demo can't burn through the API quota. The counts are kept in memory and reset when the server restarts. `render.yaml` has the settings for hosting it on Render: the index is built during the deploy, and the key is entered in Render's dashboard.
 
@@ -173,6 +198,7 @@ src/
   gemini.ts                           embedding + streaming chat clients, retries on 429/5xx
   vectorStore.ts                      JSON-backed vector store, brute-force cosine search
   bm25.ts, retrieval.ts               keyword search, retrievers, rank fusion, relevance gate
+  rerank.ts                           second look: the chat model picks the best 4 of 20
   library.ts                          documents added from the page, on top of the indexed ones
   rag.ts                              prompt building and answer streaming
   app.ts, rateLimit.ts                Express API (SSE), documents, question limits
@@ -180,6 +206,7 @@ src/
   ingest.ts                           indexing CLI
   metrics.ts, evaluate.ts, eval.ts    metrics, bootstrap CIs, eval runner
   embedCache.ts                       on-disk embedding cache for eval
+  chatCache.ts                        on-disk reply cache for eval
   answers.ts, answerEval.ts           answer-level eval: refusals, citation accuracy
 public/                               the page: chat on the left, highlighted source document on the right
 tests/                                Vitest, uses fake embedders so no key is needed
@@ -193,9 +220,8 @@ For a few thousand chunks, looping over an array is fast enough and needs no set
 
 ## Next
 
-- A reranker over the top 20 (weighted fusion didn't beat dense)
 - Picking MIN_SCORE from a sample of the user's own documents
-- Making the model refuse when retrieval missed: a reranker or a check that the answer is actually supported by a cited passage
+- Making the model refuse when retrieval missed: a check that the answer is actually supported by a cited passage
 
 ## License
 

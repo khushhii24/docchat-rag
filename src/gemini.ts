@@ -57,6 +57,7 @@ export class GeminiChat implements ChatModel {
     private ai: GoogleGenAI,
     private model: string,
     private attempts = 6,
+    private temperature = 0.2,
   ) {}
 
   async *stream(systemPrompt: string, userPrompt: string): AsyncIterable<string> {
@@ -64,7 +65,7 @@ export class GeminiChat implements ChatModel {
       this.ai.models.generateContentStream({
         model: this.model,
         contents: userPrompt,
-        config: { systemInstruction: systemPrompt, temperature: 0.2 },
+        config: { systemInstruction: systemPrompt, temperature: this.temperature },
       }),
       this.attempts,
     );

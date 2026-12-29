@@ -22,6 +22,8 @@ export const config = {
   chunkOverlap: num("CHUNK_OVERLAP", 150),
   retriever: parseRetrieverName(process.env.RETRIEVER ?? "dense"),
   topK: num("TOP_K", 4),
+  rerank: process.env.RERANK === "true",
+  rerankCandidates: num("RERANK_CANDIDATES", 20),
   minScore: num("MIN_SCORE", 0.45),
   hybridDenseWeight: num("HYBRID_DENSE_WEIGHT", 0.5),
   port: num("PORT", 3000),
